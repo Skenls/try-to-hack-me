@@ -6,6 +6,7 @@ web_image=${TTHM_VERIFY_IMAGE:-tthm-web:local}
 public_caddy() {
     docker run --rm --network none \
         -e TTHM_PUBLIC_HOST=http://127.0.0.1:8080 -e TTHM_PUBLIC_UPSTREAM=127.0.0.1:8000 \
+        -v "$(pwd)/tthm/static:/srv/tthm/static:ro" \
         -v "$(pwd)/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" "$@"
 }
 operator_caddy() {
@@ -61,3 +62,66 @@ status, body = post([b"a" * 8192, b"b" * 8193])
 assert status == 413, (status, body)
 print("Caddy configuration and chunked request body limit passed.")
 PY
+
+load_proxy=$(public_caddy -e TTHM_PUBLIC_UPSTREAM_CONCURRENCY=2 -d "$caddy_image" caddy run --config /etc/caddy/Caddyfile)
+trap 'docker stop --timeout 1 "$proxy" "$load_proxy" >/dev/null' EXIT
+docker run --rm -i --network "container:$load_proxy" "$web_image" python - <<'PY'
+from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from queue import Queue
+from threading import Event, Thread
+from time import sleep
+
+arrivals, release = Queue(), Event()
+
+class Backend(BaseHTTPRequestHandler):
+    def do_GET(self):
+        arrivals.put(None)
+        release.wait(5)
+        self.send_response(200)
+        self.end_headers()
+
+def get(path, headers=None):
+    connection = HTTPConnection("127.0.0.1", 8080, timeout=5)
+    try:
+        connection.request("GET", path, headers=headers or {})
+        response = connection.getresponse()
+        response.read()
+        return response.status, response.getheader("Retry-After")
+    finally:
+        connection.close()
+
+with ThreadingHTTPServer(("127.0.0.1", 8000), Backend) as server:
+    Thread(target=server.serve_forever, daemon=True).start()
+    for _ in range(25):
+        try:
+            assert get("/static/tthm/site.css")[0] == 200
+            break
+        except ConnectionRefusedError:
+            sleep(0.1)
+    else:
+        raise RuntimeError("The overload proxy did not start.")
+
+    with ThreadPoolExecutor(2) as pool:
+        active = [pool.submit(get, "/") for _ in range(2)]
+        try:
+            for _ in active:
+                arrivals.get(timeout=3)
+            assert get("/") == (503, "1")
+            assert get("/static/tthm/site.css")[0] == 200
+            assert get("/api/debug/config?fixture-private", {"Cookie": "fixture-private"})[0] == 404
+            assert get("/api/v1/internal/export_users")[0] == 404
+        finally:
+            release.set()
+        assert [item.result()[0] for item in active] == [200, 200]
+    assert get("/")[0] == 200
+    server.shutdown()
+PY
+logs=$(docker logs "$load_proxy" 2>&1)
+printf '%s\n' "$logs" | grep -q '"event":"probe_route"'
+if printf '%s\n' "$logs" | grep -q 'fixture-private'; then
+    printf '%s\n' 'Canary logs include untrusted request data.' >&2
+    exit 1
+fi
+printf '%s\n' 'Caddy concurrency cap, static service, and canary log redaction passed.'

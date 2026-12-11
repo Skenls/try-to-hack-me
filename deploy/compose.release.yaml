@@ -1,0 +1,152 @@
+name: tthm-release
+
+x-runtime: &runtime
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  dns: [172.30.177.14]
+  restart: "no"
+  logging:
+    driver: local
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+x-db: &database
+  TTHM_DB_HOST: db.tthm.internal
+  TTHM_DB_NAME: tthm
+  TTHM_DB_PORT: "5432"
+  TTHM_DB_SSLMODE: verify-full
+  PGSSLROOTCERT: /run/tthm/pg-ca.pem
+  TTHM_LOCAL: "0"
+
+services:
+  public:
+    <<: *runtime
+    image: ${TTHM_IMAGE_CADDY:?verified release image required}
+    cap_add: [NET_BIND_SERVICE]
+    sysctls:
+      net.ipv4.ip_local_port_range: "32768 60999"
+    environment:
+      TTHM_PUBLIC_HOST: ${TTHM_PUBLIC_HOST:?public hostname required}
+      TTHM_PUBLIC_UPSTREAM: 172.30.177.3:8000
+      TTHM_PUBLIC_TLS: tls /run/tthm/site.pem /run/tthm/site-key.pem
+      TTHM_TRUSTED_PROXY_CIDRS: ${TTHM_TRUSTED_PROXY_CIDRS:-}
+      TTHM_PUBLIC_UPSTREAM_CONCURRENCY: ${TTHM_PUBLIC_UPSTREAM_CONCURRENCY:-12}
+    ports:
+      - ${TTHM_PUBLIC_BIND:?public IPv4 bind address required}:80:80
+      - ${TTHM_PUBLIC_BIND:?public IPv4 bind address required}:443:443
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./static/public:/srv/tthm/static:ro
+      - ${TTHM_RUNTIME_CONFIG:?private configuration directory required}/public-tls:/run/tthm:ro
+    tmpfs: [/tmp, /config, /data]
+    networks:
+      runtime: {ipv4_address: 172.30.177.2}
+
+  web:
+    <<: *runtime
+    image: ${TTHM_IMAGE_WEB:?verified release image required}
+    env_file: ['${TTHM_RUNTIME_CONFIG:?private configuration directory required}/web.env']
+    environment:
+      <<: *database
+      TTHM_HOST: ${TTHM_PUBLIC_HOST:?public hostname required}
+      TTHM_SITE: web
+      TTHM_DB_USER: tthm_web
+    extra_hosts: ['db.tthm.internal=${TTHM_DB_ADDRESS:?database IPv4 address required}']
+    volumes:
+      - ${TTHM_RUNTIME_CONFIG:?private configuration directory required}/pg-ca.pem:/run/tthm/pg-ca.pem:ro
+    networks:
+      runtime: {ipv4_address: 172.30.177.3}
+
+  gateway:
+    <<: *runtime
+    image: ${TTHM_IMAGE_CADDY:?verified release image required}
+    cap_add: [NET_BIND_SERVICE]
+    sysctls:
+      net.ipv4.ip_local_port_range: "32768 60999"
+    env_file: ['${TTHM_RUNTIME_CONFIG:?private configuration directory required}/gateway.env']
+    environment:
+      TTHM_ADMIN_HOST: ${TTHM_ADMIN_HOST:?operator hostname required}
+      TTHM_PRIVATE_IP: 172.30.177.4
+      TTHM_ADMIN_UPSTREAM: admin.tthm.internal:8000
+      TTHM_ADMIN_UPSTREAM_CA: /run/tthm/admin-ca.pem
+      TTHM_AUTH_UPSTREAM: https://${TTHM_AUTH_HOST:?identity gateway hostname required}
+      TTHM_AUTH_UPSTREAM_CA: /run/tthm/auth-ca.pem
+      TTHM_TRUSTED_PROXY_CIDRS: ""
+    extra_hosts:
+      - admin.tthm.internal=172.30.177.5
+      - ${TTHM_AUTH_HOST:?identity gateway hostname required}=${TTHM_AUTH_ADDRESS:?identity gateway IPv4 address required}
+    ports:
+      - ${TTHM_ADMIN_BIND:?private IPv4 bind address required}:443:443
+    volumes:
+      - ./Caddyfile.admin:/etc/caddy/Caddyfile:ro
+      - ./static/operator:/srv/tthm/operator-static:ro
+      - ${TTHM_RUNTIME_CONFIG:?private configuration directory required}/gateway-tls:/run/tthm:ro
+      - operator-ca:/data
+    tmpfs: [/tmp, /config]
+    networks:
+      runtime: {ipv4_address: 172.30.177.4}
+
+  operator:
+    <<: *runtime
+    image: ${TTHM_IMAGE_OPERATOR:?verified release image required}
+    env_file: ['${TTHM_RUNTIME_CONFIG:?private configuration directory required}/operator.env']
+    environment:
+      <<: *database
+      TTHM_HOST: ${TTHM_ADMIN_HOST:?operator hostname required}
+      TTHM_SITE: admin
+      TTHM_DB_USER: tthm_operator
+      TTHM_ADMIN_TLS_CERT: /run/tthm/admin/site.pem
+      TTHM_ADMIN_TLS_KEY: /run/tthm/admin/site-key.pem
+    extra_hosts: ['db.tthm.internal=${TTHM_DB_ADDRESS:?database IPv4 address required}']
+    volumes:
+      - ${TTHM_RUNTIME_CONFIG:?private configuration directory required}/pg-ca.pem:/run/tthm/pg-ca.pem:ro
+      - ${TTHM_RUNTIME_CONFIG:?private configuration directory required}/operator-tls:/run/tthm/admin:ro
+    networks:
+      runtime: {ipv4_address: 172.30.177.5}
+
+  maintenance:
+    <<: *runtime
+    image: ${TTHM_IMAGE_MAINTENANCE:?verified release image required}
+    env_file: ['${TTHM_RUNTIME_CONFIG:?private configuration directory required}/maintenance.env']
+    environment:
+      <<: *database
+      TTHM_HOST: ${TTHM_PUBLIC_HOST:?public hostname required}
+      TTHM_SITE: maintenance
+      TTHM_DB_USER: tthm_maintenance
+    extra_hosts: ['db.tthm.internal=${TTHM_DB_ADDRESS:?database IPv4 address required}']
+    volumes:
+      - ${TTHM_RUNTIME_CONFIG:?private configuration directory required}/pg-ca.pem:/run/tthm/pg-ca.pem:ro
+    command: [sh, -ec, 'while true; do python manage.py purge_expired; sleep 60; done']
+    networks:
+      runtime: {ipv4_address: 172.30.177.6}
+
+  migrate:
+    <<: *runtime
+    image: ${TTHM_IMAGE_MIGRATE:?verified release image required}
+    profiles: [migrate]
+    env_file: ['${TTHM_RUNTIME_CONFIG:?private configuration directory required}/migrate.env']
+    environment:
+      <<: *database
+      TTHM_HOST: ${TTHM_PUBLIC_HOST:?public hostname required}
+      TTHM_SITE: migrate
+      TTHM_DB_USER: tthm_owner
+    extra_hosts: ['db.tthm.internal=${TTHM_DB_ADDRESS:?database IPv4 address required}']
+    volumes:
+      - ${TTHM_RUNTIME_CONFIG:?private configuration directory required}/pg-ca.pem:/run/tthm/pg-ca.pem:ro
+    networks:
+      runtime: {ipv4_address: 172.30.177.7}
+
+volumes:
+  operator-ca:
+
+networks:
+  runtime:
+    enable_ipv6: false
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: tthm-release
+    ipam:
+      config:
+        - subnet: 172.30.177.0/28

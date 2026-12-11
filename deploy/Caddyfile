@@ -15,7 +15,31 @@
 }
 
 {$TTHM_PUBLIC_HOST} {
+	{$TTHM_PUBLIC_TLS}
 	header -Server
+	log {
+		sampling {
+			interval 1m
+			first 60
+			thereafter 0
+		}
+		format filter {
+			wrap json
+			fields {
+				request delete
+				resp_headers delete
+			}
+		}
+	}
+	@normal_request not path /api/v1/internal/export_users /api/debug/config
+	log_skip @normal_request
+	@probe path /api/v1/internal/export_users /api/debug/config
+	handle @probe {
+		log_append event probe_route
+		header Cache-Control no-store
+		respond 404
+	}
+
 	handle_path /static/* {
 		root * /srv/tthm/static
 		header {
@@ -34,10 +58,16 @@
 			max_size 16KiB
 		}
 		reverse_proxy {$TTHM_PUBLIC_UPSTREAM} {
+			unhealthy_request_count {$TTHM_PUBLIC_UPSTREAM_CONCURRENCY:12}
 			# Buffer the capped body before occupying a Gunicorn worker.
 			request_buffers 16385
 			header_up X-TTHM-Client-IP {client_ip}
 			header_up X-Forwarded-Proto https
 		}
+	}
+	handle_errors 503 {
+		header Retry-After 1
+		header Cache-Control no-store
+		respond "Service temporarily unavailable." 503
 	}
 }

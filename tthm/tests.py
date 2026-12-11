@@ -10,10 +10,11 @@ from unittest.mock import Mock, patch
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.management import CommandError, call_command
+from django.db import connection
 from django.test import Client, RequestFactory, TestCase, TransactionTestCase, override_settings
 
 from .accounts import AccountAdapter, CompromisedPassword
-from .middleware import RequestThrottle, client_bucket
+from .middleware import RequestThrottle, client_bucket, session_reference
 from .models import AuditEvent, Moderation, OperatorSession, Post, User
 from .operator import operator_subject
 from .operator_sessions import SessionStore
@@ -107,10 +108,71 @@ class SiteTests(TestCase):
 
     def test_browser_documents_disallow_third_party_execution(self):
         response = self.client.get("/")
-        for directive in ("script-src", "worker-src", "frame-src", "object-src", "frame-ancestors"):
+        for directive in ("script-src", "worker-src", "frame-src", "object-src", "frame-ancestors", "connect-src"):
             self.assertIn(f"{directive} 'none'", response.headers["Content-Security-Policy"])
+        self.assertIn("report-to tthm-csp", response.headers["Content-Security-Policy"])
+        self.assertIn("report-uri /_security/csp", response.headers["Content-Security-Policy"])
+        self.assertEqual(response.headers["Reporting-Endpoints"], 'tthm-csp="/_security/csp"')
         self.assertEqual(response.headers["Cross-Origin-Resource-Policy"], "same-origin")
         self.assertEqual(response.headers["Cross-Origin-Opener-Policy"], "same-origin")
+
+    def test_csp_reports_have_bounded_input_and_no_session_side_effects(self):
+        browser = Client(enforce_csrf_checks=True)
+        browser.force_login(self.make_account())
+        route = "/_security/csp"
+        legacy = {"csp-report": {"effective-directive": "script-src", "document-uri": "https://example.test/?private"}}
+        modern = {"type": "csp-violation", "body": {"effectiveDirective": "connect-src", "sample": "private"}}
+        with self.assertNumQueries(0), self.assertLogs("tthm.security") as events:
+            self.assertEqual(browser.post(route, json.dumps(legacy), content_type="application/csp-report").status_code, 204)
+            self.assertEqual(browser.post(route, json.dumps([modern]), content_type="application/reports+json").status_code, 204)
+            self.assertEqual(browser.post(route, json.dumps([modern] * 11), content_type="application/reports+json").status_code, 400)
+            self.assertEqual(browser.post(route, b" " * 8193, content_type="application/csp-report").status_code, 413)
+            self.assertEqual(browser.post(route, legacy, content_type="application/json").status_code, 415)
+            self.assertEqual(browser.get(route).status_code, 405)
+        self.assertEqual(len(events.output), 2)
+        self.assertIn("script-src", events.output[0])
+        self.assertIn("connect-src", events.output[1])
+        self.assertNotIn("private", " ".join(events.output))
+        self.assertEqual(browser.get("/api/v1/me").status_code, 200)
+
+    def test_clients_behind_one_nat_keep_registration_and_account_access(self):
+        headers = {"REMOTE_ADDR": "192.0.2.56"}
+        for index in range(3):
+            browser = Client(enforce_csrf_checks=True)
+            username = f"shared-nat-{index}"
+            response = browser.post("/_allauth/browser/v1/auth/signup", {"username": username, "password": PASSWORD},
+                                    content_type="application/json", **(headers | self.csrf(browser)))
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(browser.get("/api/v1/me", **headers).json()["username"], username)
+
+    def test_operator_can_revoke_one_public_session_by_audit_reference(self):
+        user = self.make_account()
+        target, remaining = Client(), Client()
+        target.force_login(user)
+        remaining.force_login(user)
+        raw_key = target.cookies[settings.SESSION_COOKIE_NAME].value
+        with self.assertLogs("tthm.security") as events:
+            self.assertEqual(target.patch("/api/v1/me", {"display_name": "Test"},
+                                          content_type="application/json").status_code, 200)
+        reference = json.loads(events.output[-1].split(":", 2)[2])["session_ref"]
+        self.assertEqual(reference, session_reference(raw_key))
+        self.assertNotIn(raw_key, " ".join(events.output))
+
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = 'tthm_response'")
+            if not cursor.fetchone():
+                cursor.execute("CREATE ROLE tthm_response NOINHERIT")
+            cursor.execute(Path(settings.BASE_DIR, "deploy", "response-permissions.sql").read_text())
+            cursor.execute("SET LOCAL ROLE tthm_response")
+            cursor.execute("SELECT has_table_privilege(current_user, 'django_session', 'SELECT, DELETE')")
+            self.assertEqual(cursor.fetchone(), (False,))
+            for result in (True, False):
+                cursor.execute("SELECT public.tthm_revoke_session(decode(%s, 'hex'))", [reference])
+                self.assertEqual(cursor.fetchone(), (result,))
+            cursor.execute("RESET ROLE")
+
+        self.assertEqual(target.get("/api/v1/me").status_code, 401)
+        self.assertEqual(remaining.get("/api/v1/me").status_code, 200)
 
     def test_cross_site_requests_cannot_read_api_or_mutate_state(self):
         headers = {"HTTP_SEC_FETCH_SITE": "cross-site"}

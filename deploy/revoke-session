@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 1 ] || [ "${#1}" -ne 64 ]; then
+    printf '%s\n' 'Usage: revoke-session SESSION_REF (64 hex characters)' >&2
+    exit 2
+fi
+case "$1" in
+    *[!0-9a-f]*) printf '%s\n' 'Invalid session reference.' >&2; exit 2;;
+esac
+
+PGUSER=tthm_response PGDATABASE=tthm PGSSLMODE=verify-full \
+    psql -X -w -At --set ON_ERROR_STOP=1 --set "session_ref=$1" <<'SQL'
+SELECT CASE WHEN public.tthm_revoke_session(pg_catalog.decode(:'session_ref', 'hex'))
+       THEN 'Session revoked.' ELSE 'Session already absent.' END;
+SQL

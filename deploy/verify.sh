@@ -20,8 +20,11 @@ docker run --rm --network none --read-only \
     -e TTHM_DB_USER=unused -e TTHM_DB_PASSWORD=fixture-only \
     "$(service_image maintenance)" python manage.py check
 sh deploy/verify-caddy.sh
+python3 deploy/verify-release.py
 uv audit --locked --no-dev --python-version 3.15 --python-platform linux
 docker compose --env-file /dev/null -f deploy/sdk.compose.yaml build
+python3 deploy/run-sdk.py
+python3 deploy/verify-sdk.py
 
 mkdir -p .verification/trivy-cache
 scan_file=$(mktemp .verification/image.XXXXXXXX)

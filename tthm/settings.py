@@ -83,6 +83,8 @@ if SITE in {"web", "migrate"}:
 if SITE == "web":
     INSTALLED_APPS += ["allauth.headless"]
     MIDDLEWARE += ["tthm.middleware.AccountAccess"]
+    MIDDLEWARE.insert(MIDDLEWARE.index("django.contrib.sessions.middleware.SessionMiddleware"),
+                      "tthm.csp_reports.CspReports")
     AUTHENTICATION_BACKENDS = ["allauth.account.auth_backends.AuthenticationBackend"]
 CACHES = {"default": {
     "BACKEND": "django.core.cache.backends.db.DatabaseCache",
@@ -145,11 +147,13 @@ SECURE_CSP = {
     "style-src": [CSP.SELF],
     "font-src": [CSP.SELF],
     "img-src": [CSP.SELF],
-    "connect-src": [CSP.SELF],
+    "connect-src": [CSP.NONE],
     "form-action": [CSP.SELF],
     "frame-ancestors": [CSP.NONE],
     "base-uri": [CSP.NONE],
 }
+if SITE == "web":
+    SECURE_CSP.update({"report-to": ["tthm-csp"], "report-uri": ["/_security/csp"]})
 
 AUTH_FROZEN = "1" in {os.environ.get("TTHM_FREEZE_SIGNUP"), os.environ.get("TTHM_FREEZE_ACCOUNT_RECOVERY")}
 COMPROMISED_PASSWORD_FILE = os.environ.get("TTHM_COMPROMISED_PASSWORD_FILE", "")

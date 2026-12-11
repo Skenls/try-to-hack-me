@@ -1,6 +1,7 @@
 import json
 import logging
 from datetime import timedelta
+from hashlib import sha256
 from ipaddress import ip_address, ip_network
 from time import time
 from uuid import uuid4
@@ -61,6 +62,17 @@ def security_event(request, event, **details):
     log.info("%s", json.dumps({
         "event": event, "ip": ip, "request_id": getattr(request, "tthm_request_id", None), **details,
     }, ensure_ascii=True))
+
+
+def session_reference(session_key):
+    return sha256(f"tthm:session:v1:{session_key}".encode("ascii")).hexdigest()
+
+
+def protected_action(request, action, account_id):
+    session_key = request.session.session_key
+    if session_key:
+        security_event(request, action, account_id=account_id,
+                       session_ref=session_reference(session_key))
 
 
 def csrf_failure(request, reason=""):
@@ -231,7 +243,7 @@ def moderation_for(account_id):
 def record_login(sender, request, user, **kwargs):
     request.session["moderation_generation"] = moderation_for(user.pk)[1]
     request.session["started"] = request.session["seen"] = int(time())
-    security_event(request, "login_succeeded", account_id=user.pk)
+    protected_action(request, "login_succeeded", user.pk)
 
 
 class AccountAccess:

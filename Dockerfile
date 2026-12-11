@@ -28,7 +28,7 @@ CMD ["gunicorn", "-c", "deploy/gunicorn.conf.py", "tthm.wsgi"]
 
 FROM runtime AS web
 ENV TTHM_SITE=web
-COPY tthm/accounts.py tthm/views.py tthm/urls.py ./tthm/
+COPY tthm/accounts.py tthm/views.py tthm/urls.py tthm/csp_reports.py ./tthm/
 COPY tthm/templates/allauth ./tthm/templates/allauth/
 COPY tthm/templates/board/base.html tthm/templates/board/home.html tthm/templates/board/posts.html tthm/templates/board/rules.html tthm/templates/board/ranking.html tthm/templates/board/about.html tthm/templates/board/account.html ./tthm/templates/board/
 
@@ -47,7 +47,7 @@ CMD ["python", "manage.py", "purge_expired"]
 FROM runtime AS migrate
 ENV TTHM_SITE=migrate
 COPY tthm/migrations ./tthm/migrations
-COPY deploy/permissions.sql deploy/maintenance-permissions.sql ./deploy/
+COPY deploy/permissions.sql deploy/maintenance-permissions.sql deploy/response-permissions.sql ./deploy/
 COPY tthm/management/__init__.py ./tthm/management/
 COPY tthm/management/commands/__init__.py tthm/management/commands/provision_local_db.py ./tthm/management/commands/
 CMD ["python", "manage.py", "migrate", "--noinput"]
@@ -57,6 +57,6 @@ COPY tthm/tests.py tthm/admin_urls.py tthm/operator.py tthm/operator_sessions.py
 COPY tthm/templates/board/operator*.html ./tthm/templates/board/
 COPY tthm/migrations ./tthm/migrations
 COPY tthm/management ./tthm/management/
-COPY deploy/permissions.sql deploy/maintenance-permissions.sql ./deploy/
+COPY deploy/permissions.sql deploy/maintenance-permissions.sql deploy/response-permissions.sql ./deploy/
 
 FROM web

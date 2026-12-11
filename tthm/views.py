@@ -12,6 +12,7 @@ from django.urls import reverse
 from django.views.decorators.http import require_GET, require_http_methods, require_POST, require_safe
 
 from .feed import post_feed
+from .middleware import protected_action
 from .models import Post
 
 
@@ -72,6 +73,7 @@ def posts(request):
             return HttpResponseForbidden()
         if form.is_valid():
             Post.objects.create(author=user, text=form.cleaned_data["text"])
+            protected_action(request, "post_published", user.pk)
             return redirect("posts")
     try:
         feed, next_cursor = post_feed(read_cursor(request))
@@ -92,6 +94,7 @@ def account(request):
     if request.method == "POST" and form.is_valid():
         user.display_name = form.cleaned_data["display_name"]
         user.save(update_fields=["display_name"])
+        protected_action(request, "profile_updated", user.pk)
         messages.success(request, "Профиль сохранён.")
         return redirect("account")
     return render(request, "board/account.html", {"form": form})
@@ -116,6 +119,7 @@ def me(request):
             return JsonResponse({"error": "invalid_display_name"}, status=400)
         user.display_name = form.cleaned_data["display_name"]
         user.save(update_fields=["display_name"])
+        protected_action(request, "profile_updated", user.pk)
     return JsonResponse({"username": user.username, "display_name": user.display_name})
 
 

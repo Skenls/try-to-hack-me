@@ -1,5 +1,10 @@
 *
 !Dockerfile
+!runner.py
+!wheel-lock.txt
+!wheels/
+!wheels/*.whl
+!wheels/.gitkeep
 !payload/
 !payload/**
 payload/**/.env*
