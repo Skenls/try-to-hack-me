@@ -1,8 +1,6 @@
 name: tthm
 
 x-app: &app
-  image: tthm:local
-  build: .
   security_opt: [no-new-privileges:true]
   cap_drop: [ALL]
   read_only: true
@@ -22,7 +20,7 @@ services:
       POSTGRES_USER: tthm_owner
       POSTGRES_PASSWORD: ${TTHM_LOCAL_DB_PASSWORD:?run deploy/local-env.py}
     volumes: [database:/var/lib/postgresql]
-    networks: [web_db, operator_db, owner_db]
+    networks: [web_db, operator_db, owner_db, maintenance_db]
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "tthm_owner", "-d", "tthm"]
       interval: 3s
@@ -31,6 +29,10 @@ services:
 
   migrate:
     <<: *app
+    image: tthm-migrate:local
+    build:
+      context: .
+      target: migrate
     environment:
       <<: *runtime
       TTHM_SECRET_KEY: ${TTHM_LOCAL_WEB_KEY:?run deploy/local-env.py}
@@ -38,6 +40,7 @@ services:
       TTHM_DB_PASSWORD: ${TTHM_LOCAL_DB_PASSWORD:?run deploy/local-env.py}
       TTHM_LOCAL_WEB_DB_PASSWORD: ${TTHM_LOCAL_WEB_DB_PASSWORD:?run deploy/local-env.py --add-db-roles}
       TTHM_LOCAL_ADMIN_DB_PASSWORD: ${TTHM_LOCAL_ADMIN_DB_PASSWORD:?run deploy/local-env.py --add-db-roles}
+      TTHM_LOCAL_MAINTENANCE_DB_PASSWORD: ${TTHM_LOCAL_MAINTENANCE_DB_PASSWORD:?run deploy/local-env.py --add-db-roles}
     command: ["sh", "-ec", "python manage.py migrate --noinput && python manage.py provision_local_db"]
     networks: [owner_db]
     depends_on:
@@ -46,6 +49,10 @@ services:
 
   web:
     <<: *app
+    image: tthm-web:local
+    build:
+      context: .
+      target: web
     environment:
       <<: *runtime
       TTHM_SECRET_KEY: ${TTHM_LOCAL_WEB_KEY:?run deploy/local-env.py}
@@ -60,6 +67,10 @@ services:
 
   admin:
     <<: *app
+    image: tthm-operator:local
+    build:
+      context: .
+      target: operator
     environment:
       <<: *runtime
       TTHM_SITE: admin
@@ -76,6 +87,41 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  maintenance:
+    <<: *app
+    image: tthm-maintenance:local
+    build:
+      context: .
+      target: maintenance
+    restart: unless-stopped
+    environment:
+      <<: *runtime
+      TTHM_SECRET_KEY: unused-local-maintenance
+      TTHM_DB_USER: tthm_maintenance
+      TTHM_DB_PASSWORD: ${TTHM_LOCAL_MAINTENANCE_DB_PASSWORD:?run deploy/local-env.py --add-db-roles}
+    command: ["sh", "-ec", "while true; do python manage.py purge_expired; sleep 60; done"]
+    networks: [maintenance_db]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  verify:
+    extends:
+      service: migrate
+    profiles: [verify]
+    image: tthm-verify:local
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=8m
+    build:
+      context: .
+      target: verify
+    environment:
+      TTHM_SITE: web
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["python", "manage.py", "test"]
+
 volumes:
   database:
 
@@ -87,4 +133,6 @@ networks:
   operator_db:
     internal: true
   owner_db:
+    internal: true
+  maintenance_db:
     internal: true

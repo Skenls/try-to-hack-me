@@ -1,6 +1,9 @@
 {
 	servers {
 		max_header_size 16KB
+		trusted_proxies static {$TTHM_TRUSTED_PROXY_CIDRS}
+		trusted_proxies_strict
+		client_ip_headers X-Forwarded-For
 		timeouts {
 			read_header 5s
 			read_body 10s
@@ -17,20 +20,21 @@
 		header {
 			X-Content-Type-Options nosniff
 			Cross-Origin-Resource-Policy same-origin
+			Content-Security-Policy "default-src 'none'; sandbox"
+			X-Frame-Options DENY
 		}
 		file_server
 	}
 
 	handle {
+		request_header -X-TTHM*
+		request_header -X_TTHM*
 		request_body {
 			max_size 16KiB
 		}
 		reverse_proxy {$TTHM_PUBLIC_UPSTREAM} {
 			header_up X-TTHM-Client-IP {client_ip}
-			header_up -X-TTHM-Operator
-			header_up -X-TTHM-Gateway
-			header_up -X_TTHM_Operator
-			header_up -X_TTHM_Gateway
+			header_up X-Forwarded-Proto https
 		}
 	}
 }

@@ -16,3 +16,5 @@ if settings.LOCAL:
         path("admin/login", operator.local_login, name="operator_login"),
         path("admin/logout", operator.local_logout, name="operator_logout"),
     ]
+
+handler400 = "tthm.middleware.bad_request"

@@ -1,26 +1,27 @@
-import logging
 import os
 from time import time
 
 from django import forms
 from django.conf import settings
 from django.contrib.auth.hashers import check_password
-from django.db import transaction
+from django.db import connection, transaction
+from django.db.models.functions import Lower
 from django.http import Http404, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.crypto import constant_time_compare
+from django.utils.timezone import now
 from django.views.decorators.http import require_POST, require_safe
 
-from .models import AuditEvent, Moderation, Post, User
-from .views import post_feed
-
-log = logging.getLogger("tthm.security")
+from .feed import post_feed
+from .middleware import security_event
+from .models import Moderation, Post, User
 
 
 def operator_subject(request):
     if settings.LOCAL:
         subject = request.session.get("operator")
-        if int(time()) - request.session.get("operator_started", 0) >= 900:
+        if subject and int(time()) - request.session.get("operator_started", 0) >= 900:
+            request.session.flush()
             return None
     else:
         if not constant_time_compare(request.META.get("HTTP_X_TTHM_GATEWAY", ""), settings.GATEWAY_SECRET):
@@ -47,7 +48,7 @@ def dashboard(request):
     after = request.GET.get("after", "")
     query = User.objects.values("id", "username", "display_name").order_by("pk")
     if search:
-        query = query.filter(username__istartswith=search)
+        query = query.alias(normalized_login=Lower("username")).filter(normalized_login__startswith=search.lower())
     if after.isascii() and after.isdecimal() and len(after) <= 18:
         query = query.filter(pk__gt=int(after))
     rows = list(query[:26])
@@ -74,10 +75,11 @@ def local_login(request):
     form = OperatorLogin(request.POST)
     password_hash = os.environ.get("TTHM_LOCAL_OPERATOR_PASSWORD_HASH", "")
     if not form.is_valid() or not password_hash or not check_password(form.cleaned_data["password"], password_hash):
-        log.warning("operator_login_denied")
+        security_event(request, "operator_login_denied")
         form.add_error(None, "Вход не выполнен.")
         return render(request, "board/operator_login.html", {"form": form}, status=403)
     request.session.cycle_key()
+    request.session.set_expiry(900)
     request.session["operator"] = settings.OPERATOR_SUBJECTS[0]
     request.session["operator_started"] = int(time())
     return redirect("dashboard")
@@ -109,6 +111,11 @@ def moderate(request, pk, action):
                 state.blocked = action == "block"
             state.generation += 1
             state.save(update_fields=["blocked", "generation"])
-        AuditEvent.objects.create(operator=operator, action=action, target=pk)
-    log.warning("operator_action_committed action=%s target=%s", action, pk)
+        # Avoid RETURNING: the operator role can append to the audit table only.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO tthm_auditevent (operator, action, target, created_at) VALUES (%s, %s, %s, %s)",
+                [operator, action, pk, now()],
+            )
+    security_event(request, "operator_action_committed", operator=operator, action=action, target=pk)
     return redirect("dashboard")

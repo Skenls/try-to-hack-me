@@ -17,10 +17,11 @@ class Command(BaseCommand):
         role_secrets = {
             "tthm_web": os.environ.get("TTHM_LOCAL_WEB_DB_PASSWORD"),
             "tthm_operator": os.environ.get("TTHM_LOCAL_ADMIN_DB_PASSWORD"),
+            "tthm_maintenance": os.environ.get("TTHM_LOCAL_MAINTENANCE_DB_PASSWORD"),
         }
         owner_password = connection.settings_dict["PASSWORD"]
-        if not all(role_secrets.values()) or len({owner_password, *role_secrets.values()}) != 3:
-            raise CommandError("Set distinct database passwords for the owner, web and operator.")
+        if not all(role_secrets.values()) or len({owner_password, *role_secrets.values()}) != len(role_secrets) + 1:
+            raise CommandError("Set distinct database passwords for the owner and all service roles.")
 
         grants = Path(settings.BASE_DIR, "deploy", "permissions.sql").read_text()
         with transaction.atomic(), connection.cursor() as cursor:
@@ -37,3 +38,4 @@ class Command(BaseCommand):
             # The localhost runserver checks migration state at startup.
             cursor.execute("GRANT SELECT ON django_migrations TO tthm_web, tthm_operator")
             cursor.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON tthm_operatorsession TO tthm_operator")
+            cursor.execute(Path(settings.BASE_DIR, "deploy", "maintenance-permissions.sql").read_text())

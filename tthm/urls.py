@@ -22,3 +22,5 @@ urlpatterns = [
     path("api/v1/me", views.me),
     path("_allauth/", include("allauth.headless.urls")),
 ]
+
+handler400 = "tthm.middleware.bad_request"

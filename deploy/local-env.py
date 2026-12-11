@@ -7,7 +7,9 @@ import os
 import secrets
 from pathlib import Path
 
-ROLE_PASSWORDS = ("TTHM_LOCAL_WEB_DB_PASSWORD", "TTHM_LOCAL_ADMIN_DB_PASSWORD")
+ROLE_PASSWORDS = (
+    "TTHM_LOCAL_WEB_DB_PASSWORD", "TTHM_LOCAL_ADMIN_DB_PASSWORD", "TTHM_LOCAL_MAINTENANCE_DB_PASSWORD",
+)
 
 
 def write_role_passwords(env, existing=()):

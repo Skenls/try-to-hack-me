@@ -1,6 +1,9 @@
 {
 	servers {
 		max_header_size 16KB
+		trusted_proxies static {$TTHM_TRUSTED_PROXY_CIDRS}
+		trusted_proxies_strict
+		client_ip_headers X-Forwarded-For
 		timeouts {
 			read_header 5s
 			read_body 10s
@@ -16,21 +19,26 @@
 	tls internal
 
 	route {
-		request_header -X-TTHM-Operator
-		request_header -X_TTHM_Operator
-		request_header -X-Verified-Subject
-		request_header -X_Verified_Subject
+		request_header -X-TTHM*
+		request_header -X_TTHM*
+		request_header -X-Verified*
+		request_header -X_Verified*
 
 		forward_auth {$TTHM_AUTH_UPSTREAM} {
 			uri /verify
 			copy_headers X-Verified-Subject>X-TTHM-Operator
+			transport http {
+				tls
+			}
 		}
 
 		handle_path /static/* {
-			root * /srv/tthm/static
+			root * /srv/tthm/operator-static
 			header {
 				X-Content-Type-Options nosniff
 				Cross-Origin-Resource-Policy same-origin
+				Content-Security-Policy "default-src 'none'; sandbox"
+				X-Frame-Options DENY
 			}
 			file_server
 		}
@@ -40,9 +48,13 @@
 				max_size 16KiB
 			}
 			reverse_proxy {$TTHM_ADMIN_UPSTREAM} {
-				header_up -X_TTHM_Gateway
 				header_up X-TTHM-Gateway {$TTHM_GATEWAY_SECRET}
 				header_up X-TTHM-Client-IP {client_ip}
+				header_up X-Forwarded-Proto https
+				transport http {
+					tls
+					tls_trust_pool file {$TTHM_ADMIN_UPSTREAM_CA}
+				}
 			}
 		}
 	}

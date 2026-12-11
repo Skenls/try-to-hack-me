@@ -4,10 +4,12 @@ from functools import lru_cache
 from pathlib import Path
 
 from allauth.account.adapter import DefaultAccountAdapter
+from allauth.core.exceptions import ImmediateHttpResponse
 from allauth.headless.adapter import DefaultHeadlessAdapter
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied, ValidationError
 from django.core.validators import RegexValidator
+from django.db import IntegrityError, transaction
 
 
 username_validators = [RegexValidator(
@@ -29,7 +31,10 @@ class PasswordLength:
 def compromised_hashes(file_name):
     if not file_name:
         return frozenset()
-    with Path(file_name).open(encoding="ascii") as source:
+    source_path = Path(file_name)
+    if source_path.stat().st_size > 16 * 1024 * 1024:
+        raise ImproperlyConfigured("Compromised password file exceeds 16 MiB.")
+    with source_path.open(encoding="ascii") as source:
         hashes = frozenset(line.strip().lower() for line in source if line.strip())
     if not hashes or not all(re.fullmatch(r"[a-f0-9]{64}", digest) for digest in hashes):
         raise ImproperlyConfigured("Expected one SHA-256 digest per line.")
@@ -48,10 +53,10 @@ class CompromisedPassword:
 
 class AccountAdapter(DefaultAccountAdapter):
     def get_client_ip(self, request):
-        from .middleware import client_ip
+        from .middleware import client_bucket
 
         try:
-            return client_ip(request)
+            return client_bucket(request)
         except ValueError as exc:
             raise PermissionDenied("Unable to determine client IP address") from exc
 
@@ -59,12 +64,34 @@ class AccountAdapter(DefaultAccountAdapter):
         # Keep allauth's failure threshold without an account-wide lockout.
         return f"{self.get_client_ip(request)}|{super()._get_login_attempts_cache_key(request, **credentials)}"
 
-    def pre_login(self, request, user, **kwargs):
+    def set_password(self, user, password):
+        user.set_password(password)
+        user.save(update_fields=["password"])
+
+    def save_user(self, request, user, form, commit=True):
+        from .middleware import error
+
+        user = super().save_user(request, user, form, commit=False)
+        if commit:
+            try:
+                with transaction.atomic():
+                    user.save()
+            except IntegrityError as exc:
+                constraint = getattr(getattr(exc.__cause__, "diag", None), "constraint_name", None)
+                if constraint not in {"tthm_user_username_key", "tthm_unique_login"}:
+                    raise
+                raise ImmediateHttpResponse(
+                    error(request, "username_taken", "Это имя пользователя уже занято.", 409)
+                ) from exc
+        return user
+
+    def authenticate(self, request, **credentials):
         from .middleware import moderation_for
 
-        if moderation_for(user.pk)[0]:
-            return self.respond_user_inactive(request, user)
-        return super().pre_login(request, user, **kwargs)
+        user = super().authenticate(request, **credentials)
+        if user and moderation_for(user.pk)[0]:
+            return None
+        return user
 
 
 class HeadlessAdapter(DefaultHeadlessAdapter):

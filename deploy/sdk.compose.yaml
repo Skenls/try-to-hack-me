@@ -1,0 +1,19 @@
+name: tthm-sdk
+services:
+  sdk:
+    build:
+      context: ../sdk
+    image: tthm-sdk:isolated
+    network_mode: none
+    read_only: true
+    init: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    user: "65534:65534"
+    pids_limit: 16
+    mem_limit: 96m
+    cpus: 0.5
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=8m
+    logging:
+      driver: none

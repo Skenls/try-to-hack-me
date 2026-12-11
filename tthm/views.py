@@ -11,6 +11,7 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_http_methods, require_POST, require_safe
 
+from .feed import post_feed
 from .models import Post
 
 
@@ -38,14 +39,6 @@ def page(request, section):
     return render(request, f"board/{section}.html", {"section": section})
 
 
-def post_feed(cursor):
-    query = Post.objects.select_related("author").only("id", "text", "created_at", "author__username")
-    if cursor:
-        query = query.filter(pk__lt=cursor)
-    posts = list(query[:26])
-    return posts[:25], posts[24].pk if len(posts) > 25 else None
-
-
 def read_cursor(request):
     value = request.GET.get("before", "")
     if not value:
@@ -60,7 +53,9 @@ def json_fields(request, allowed):
         return None, JsonResponse({"error": "unsupported_media_type"}, status=415)
     try:
         data = json.loads(request.body)
-    except (ValueError, RecursionError, RequestDataTooBig):
+    except RequestDataTooBig:
+        return None, JsonResponse({"error": "too_large"}, status=413)
+    except (ValueError, RecursionError):
         data = None
     if not isinstance(data, dict) or set(data) != allowed or not all(isinstance(value, str) for value in data.values()):
         return None, JsonResponse({"error": "invalid_request"}, status=400)
@@ -130,9 +125,3 @@ def sign_out(request):
 
     logout(request)
     return redirect(reverse("home"))
-
-
-def csrf_failure(request, reason=""):
-    if request.path.startswith(("/api/", "/_allauth/")):
-        return JsonResponse({"error": "csrf_failed"}, status=403)
-    return render(request, "board/error.html", {"message": "Защитная проверка не пройдена. Обновите страницу."}, status=403)

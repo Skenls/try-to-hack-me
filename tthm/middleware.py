@@ -1,16 +1,17 @@
-import hashlib
 import json
 import logging
-from datetime import datetime, timezone
-from ipaddress import ip_address
+from datetime import timedelta
+from ipaddress import ip_address, ip_network
 from time import time
+from uuid import uuid4
 
 from django.conf import settings
 from django.contrib.auth import logout
-from django.core.exceptions import RequestDataTooBig
-from django.db import connection, transaction
+from django.core.exceptions import RequestDataTooBig, TooManyFieldsSent
+from django.db import connection
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.http.request import split_domain_port
+from django.shortcuts import render
 from django.utils.cache import add_never_cache_headers
 from django.utils.crypto import salted_hmac
 
@@ -29,11 +30,49 @@ HEADLESS_ROUTES = {
 SIGNUP_PATHS = {"/register", HEADLESS_PREFIX + "auth/signup"}
 LOGIN_FIELDS = {"/login": "login", HEADLESS_PREFIX + "auth/login": "username"}
 
+PASSWORD_ACTIONS = {
+    "/account/password": ("password_change", 5),
+    HEADLESS_PREFIX + "account/password/change": ("password_change", 5),
+    "/account/reauthenticate": ("reauthenticate", 10),
+    HEADLESS_PREFIX + "auth/reauthenticate": ("reauthenticate", 10),
+}
+
 
 def client_ip(request):
     raw_ip = (request.META.get("REMOTE_ADDR", "") if settings.LOCAL
               else request.headers.get("X-TTHM-Client-IP", ""))
     return str(ip_address(raw_ip))
+
+
+def client_bucket(request):
+    address = ip_address(client_ip(request))
+    if address.version == 6:
+        if address.ipv4_mapped:
+            return str(address.ipv4_mapped)
+        return str(ip_network(f"{address}/64", strict=False))
+    return str(address)
+
+
+def security_event(request, event, **details):
+    try:
+        ip = client_ip(request) if request is not None else None
+    except ValueError:
+        ip = None
+    log.info("%s", json.dumps({
+        "event": event, "ip": ip, "request_id": getattr(request, "tthm_request_id", None), **details,
+    }, ensure_ascii=True))
+
+
+def csrf_failure(request, reason=""):
+    if request.path.startswith(("/api/", "/_allauth/")):
+        return JsonResponse({"error": "csrf_failed"}, status=403)
+    return render(request, "board/error.html", {"message": "Защитная проверка не пройдена. Обновите страницу."}, status=403)
+
+
+def bad_request(request, exception):
+    if isinstance(exception, RequestDataTooBig):
+        return error(request, "too_large", "Запрос слишком большой.", 413)
+    return error(request, "invalid_request", "Некорректный запрос.", 400)
 
 
 def error(request, code, message, status):
@@ -47,7 +86,9 @@ class ResponsePolicy:
         self.get_response = get_response
 
     def __call__(self, request):
+        request.tthm_request_id = uuid4().hex
         response = self.get_response(request)
+        response["X-Request-ID"] = request.tthm_request_id
         if settings.LOCAL:
             response["Server"] = "TTHM"
         response["Cross-Origin-Resource-Policy"] = "same-origin"
@@ -59,25 +100,27 @@ class ResponsePolicy:
 
 
 def limit(scope, key, cap, seconds):
-    now = int(time())
-    end = now - now % seconds + seconds
-    bucket = salted_hmac("rate:" + scope, f"{end}:{key}", algorithm="sha256").hexdigest()
-    expires = datetime.fromtimestamp(end, tz=timezone.utc)
+    bucket = salted_hmac("rate:v2:" + scope, key.encode("utf-8", errors="surrogatepass"),
+                        algorithm="sha256").hexdigest()
+    interval = timedelta(seconds=seconds / cap)
     with connection.cursor() as cursor:
         cursor.execute(
             """
-            INSERT INTO tthm_ratewindow (bucket, expires_at, hits) VALUES (%s, %s, 1)
-            ON CONFLICT (bucket) DO UPDATE SET hits = tthm_ratewindow.hits + 1
-            WHERE tthm_ratewindow.hits < %s
+            INSERT INTO tthm_ratewindow (bucket, expires_at, hits)
+            VALUES (%s, statement_timestamp() + %s, 1)
+            ON CONFLICT (bucket) DO UPDATE SET
+                expires_at = GREATEST(tthm_ratewindow.expires_at, statement_timestamp()) + %s,
+                hits = 1
+            WHERE tthm_ratewindow.expires_at <= statement_timestamp() + %s
             RETURNING hits
             """,
-            [bucket, expires, cap],
+            [bucket, interval, interval, timedelta(seconds=seconds) - interval],
         )
         return cursor.fetchone() is not None
 
 
-def limited_response(request):
-    log.warning("request_rate_limited")
+def limited_response(request, scope):
+    security_event(request, "request_rate_limited", scope=scope)
     response = error(request, "rate_limited", "Слишком много запросов. Повторите позже.", 429)
     response["Retry-After"] = "60"
     return response
@@ -95,7 +138,8 @@ class RequestLimits:
                     return error(request, "wrong_local_host", "Откройте форму по основному локальному адресу.", 400)
                 authority = f"{settings.HOST}:{port}" if port else settings.HOST
                 return HttpResponseRedirect(f"{request.scheme}://{authority}{request.get_full_path()}")
-        if request.headers.get("Sec-Fetch-Site") == "cross-site":
+        fetch_site = request.headers.get("Sec-Fetch-Site")
+        if fetch_site and fetch_site not in {"same-origin", "none"}:
             if request.method not in {"GET", "HEAD"} or request.path.startswith(("/api/", "/_allauth/")):
                 return error(request, "cross_site_request", "Запрос отклонён.", 403)
         if settings.AUTH_FROZEN and request.path in SIGNUP_PATHS:
@@ -117,29 +161,7 @@ class RequestLimits:
             if request.method in {"POST", "PATCH"} and request.content_type != "application/json":
                 return error(request, "unsupported_media_type", "Ожидается JSON.", 415)
 
-        key = self.signup_lock_key(request)
-        if key is not None:
-            # Keep username validation and creation serialized for the same name.
-            with transaction.atomic():
-                with connection.cursor() as cursor:
-                    cursor.execute("SELECT pg_advisory_xact_lock(%s)", [key])
-                return self.get_response(request)
         return self.get_response(request)
-
-    @staticmethod
-    def signup_lock_key(request):
-        if request.method != "POST" or request.path not in SIGNUP_PATHS:
-            return None
-        try:
-            fields = (json.loads(request.body or b"{}")
-                      if request.path.startswith(HEADLESS_PREFIX) else request.POST)
-        except (ValueError, RecursionError, RequestDataTooBig):
-            return None
-        name = fields.get("username") if hasattr(fields, "get") else None
-        if not isinstance(name, str) or not 0 < len(name) <= 150:
-            return None
-        digest = hashlib.sha256(f"username:{name.strip().lower()}".encode()).digest()
-        return int.from_bytes(digest[:8], "big", signed=True)
 
 
 class RequestThrottle:
@@ -150,14 +172,28 @@ class RequestThrottle:
         return self.get_response(request)
 
     def process_view(self, request, view, args, kwargs):
-        if request.method in {"GET", "HEAD"}:
+        path = request.path
+        reading = request.method in {"GET", "HEAD"}
+        if reading and (settings.ADMIN_SITE or not (
+            path == "/posts" or path.startswith(("/api/", HEADLESS_PREFIX))
+        )):
             return None
         try:
-            ip = client_ip(request)
+            ip = client_bucket(request)
         except ValueError:
             return error(request, "invalid_peer", "Некорректный запрос.", 400)
 
-        path = request.path
+        if reading:
+            if not limit("read:ip", ip, 240, 60):
+                return limited_response(request, "read")
+            return None
+
+        if request.method == "POST" and (path in PASSWORD_ACTIONS or path == "/posts"):
+            user = getattr(request, "user", None)
+            if user is not None and user.is_authenticated:
+                scope, cap = PASSWORD_ACTIONS.get(path, ("publish", 60))
+                if not limit(scope + ":user", str(user.pk), cap, 60):
+                    return limited_response(request, scope)
         if path in SIGNUP_PATHS:
             scope, ip_cap, account_cap, field = "signup", 10, 4, "username"
         elif path in LOGIN_FIELDS or path == "/admin/login":
@@ -165,14 +201,16 @@ class RequestThrottle:
         else:
             scope, ip_cap, account_cap, field = "write", 60, 0, None
         if not limit(scope + ":ip", ip, ip_cap, 60):
-            return limited_response(request)
+            return limited_response(request, scope)
         if field is None:
             return None
 
         try:
             fields = (json.loads(request.body or b"{}")
                       if path.startswith(HEADLESS_PREFIX) else request.POST)
-        except (ValueError, RecursionError, RequestDataTooBig):
+        except RequestDataTooBig as exc:
+            return bad_request(request, exc)
+        except (ValueError, RecursionError, TooManyFieldsSent):
             return error(request, "invalid_request", "Некорректный запрос.", 400)
         if not hasattr(fields, "get"):
             return error(request, "invalid_request", "Некорректный запрос.", 400)
@@ -180,10 +218,9 @@ class RequestThrottle:
         identity = fields.get(field)
         if isinstance(identity, str) and identity.strip():
             key = identity.strip().lower()[:254]
-            if scope == "login":
-                key = f"{ip}|{key}"
+            key = f"{ip}|{key}"
             if not limit(scope + ":identity", key, account_cap, 60):
-                return limited_response(request)
+                return limited_response(request, scope)
         return None
 
 
@@ -194,7 +231,7 @@ def moderation_for(account_id):
 def record_login(sender, request, user, **kwargs):
     request.session["moderation_generation"] = moderation_for(user.pk)[1]
     request.session["started"] = request.session["seen"] = int(time())
-    log.info("login_succeeded")
+    security_event(request, "login_succeeded", account_id=user.pk)
 
 
 class AccountAccess:

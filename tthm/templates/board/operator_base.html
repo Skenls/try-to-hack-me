@@ -1,5 +1,20 @@
-{% extends "board/base.html" %}
-{% block title %}Админка · TTHM_{% endblock %}
-{% block navigation %}
-<nav class="nav" aria-label="Модерация"><a class="brand" href="{% url 'dashboard' %}">TTHM_</a><span class="badge">Модерация</span></nav>
-{% endblock %}
+{% load static %}
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{% block title %}Админка · TTHM_{% endblock %}</title>
+  <link rel="icon" type="image/png" href="{% static 'tthm/icon.png' %}">
+  <link rel="stylesheet" href="{% static 'tthm/site.css' %}">
+</head>
+<body>
+  <nav class="nav" aria-label="Модерация">
+    <a class="brand" href="{% url 'dashboard' %}">TTHM_</a><span class="badge">Модерация</span>
+  </nav>
+  <main>
+    {% block main %}{% endblock %}
+  </main>
+  <footer>TTHM_ · учебный стенд</footer>
+</body>
+</html>

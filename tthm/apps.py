@@ -1,20 +1,20 @@
-import logging
-
 from django.apps import AppConfig
 from django.conf import settings
 from django.contrib.auth.signals import user_logged_in, user_login_failed
 
-log = logging.getLogger("tthm.security")
+def record_failed_login(sender, request=None, **kwargs):
+    from .middleware import security_event
 
-
-def record_failed_login(sender, **kwargs):
-    log.info("login_failed")
+    security_event(request, "login_failed")
 
 
 class SiteConfig(AppConfig):
     name = "tthm"
 
     def ready(self):
+        if settings.SITE != "web":
+            return
+
         from .accounts import compromised_hashes
         from .middleware import record_login
 

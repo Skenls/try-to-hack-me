@@ -8,3 +8,5 @@ urlpatterns = [
     re_path(r"^static/(?P<path>.+)$", require_safe(serve), {"insecure": True}),
     path("", include("tthm.admin_urls" if settings.ADMIN_SITE else "tthm.urls")),
 ]
+
+handler400 = "tthm.middleware.bad_request"

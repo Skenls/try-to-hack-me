@@ -1,12 +1,22 @@
+import hashlib
 import json
 import secrets
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import time
 from unittest.mock import patch
+
 from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.management import CommandError, call_command
 from django.test import Client, RequestFactory, TestCase, override_settings
 
-from .accounts import AccountAdapter
-from .middleware import RequestThrottle
-from .models import AuditEvent, Moderation, Post, User
+from .accounts import AccountAdapter, CompromisedPassword
+from .middleware import RequestThrottle, client_bucket
+from .models import AuditEvent, Moderation, OperatorSession, Post, User
+from .operator import operator_subject
+from .operator_sessions import SessionStore
 
 PASSWORD = "Test fixture phrase 619!"
 NEW_PASSWORD = "Another fixture phrase 815!"
@@ -172,6 +182,96 @@ class SiteTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
         self.assertEqual(response.headers["Server"], "TTHM")
+
+    def test_browser_api_password_change_reauthentication_and_logout(self):
+        user = self.make_account()
+        browser = Client(enforce_csrf_checks=True, REMOTE_ADDR="192.0.2.10")
+        browser.force_login(user)
+        prefix = "/_allauth/browser/v1/"
+        response = browser.post(prefix + "auth/reauthenticate", {"password": PASSWORD},
+                                content_type="application/json", **self.csrf(browser))
+        self.assertEqual(response.status_code, 200)
+        response = browser.post(prefix + "account/password/change",
+                                {"current_password": PASSWORD, "new_password": NEW_PASSWORD},
+                                content_type="application/json", **self.csrf(browser))
+        self.assertIn(response.status_code, {200, 401})
+        user.refresh_from_db()
+        self.assertTrue(user.check_password(NEW_PASSWORD))
+        browser.force_login(user)
+        self.assertEqual(browser.delete(prefix + "auth/session", **self.csrf(browser)).status_code, 401)
+        self.assertEqual(browser.get("/api/v1/me").status_code, 401)
+
+    def test_browser_pages_for_existing_account(self):
+        self.client.force_login(self.make_account())
+        for path in ("/account/password", "/account/reauthenticate"):
+            self.assertEqual(self.client.get(path).status_code, 200)
+        self.client.logout()
+        self.assertEqual(self.client.get("/account/inactive").status_code, 200)
+
+    def test_compromised_passwords_are_checked_offline(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "hashes"
+            path.write_text(hashlib.sha256(PASSWORD.encode()).hexdigest() + "\n", encoding="ascii")
+            with override_settings(COMPROMISED_PASSWORD_FILE=str(path)):
+                validator = CompromisedPassword()
+                with self.assertRaises(ValidationError) as raised:
+                    validator.validate(PASSWORD)
+                self.assertEqual(raised.exception.code, "password_compromised")
+                validator.validate(NEW_PASSWORD)
+
+    def test_expired_account_sessions_are_revoked(self):
+        user = self.make_account()
+        for field, age in (("started", 8 * 3600), ("seen", 30 * 60)):
+            with self.subTest(field=field):
+                self.client.force_login(user)
+                session = self.client.session
+                session[field] = int(time()) - age
+                session.save()
+                self.assertEqual(self.client.get("/api/v1/me").status_code, 401)
+                self.assertNotIn("_auth_user_id", self.client.session)
+
+    @override_settings(LOCAL=True, OPERATOR_SUBJECTS=("fixture",))
+    def test_expired_local_operator_session_is_deleted(self):
+        request = RequestFactory().get("/admin/")
+        request.session = SessionStore()
+        request.session["operator"] = "fixture"
+        request.session["operator_started"] = int(time()) - 900
+        request.session.save()
+        key = request.session.session_key
+        self.assertIsNone(operator_subject(request))
+        self.assertFalse(OperatorSession.objects.filter(session_key=key).exists())
+
+    def test_blocked_account_does_not_confirm_a_valid_password(self):
+        user = self.make_account()
+        Moderation.objects.create(account=user, blocked=True)
+        for password in (PASSWORD, NEW_PASSWORD):
+            response = self.client.post("/login", {"login": user.username, "password": password})
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.context["form"].errors)
+        self.assertEqual(self.client.get("/api/v1/me").status_code, 401)
+
+    @override_settings(LOCAL=False)
+    def test_local_provisioning_refuses_nonlocal_settings(self):
+        with self.assertRaisesMessage(CommandError, "only to the local Compose database"):
+            call_command("provision_local_db", stdout=StringIO())
+
+    def test_rejected_csrf_does_not_consume_signup_quota(self):
+        browser = Client(enforce_csrf_checks=True)
+        with patch("tthm.middleware.limit") as limit:
+            self.assertEqual(browser.post("/register", {"username": "sample"}).status_code, 403)
+        limit.assert_not_called()
+
+    def test_ipv6_budget_is_shared_across_one_subnet(self):
+        requests = RequestFactory()
+        first = requests.get("/posts", REMOTE_ADDR="2001:db8:1::1")
+        second = requests.get("/posts", REMOTE_ADDR="2001:db8:1::2")
+        third = requests.get("/posts", REMOTE_ADDR="2001:db8:2::1")
+        self.assertEqual(client_bucket(first), client_bucket(second))
+        self.assertNotEqual(client_bucket(first), client_bucket(third))
+
+    def test_same_site_origin_is_rejected_for_account_api(self):
+        self.assertEqual(self.client.get("/api/v1/csrf", HTTP_SEC_FETCH_SITE="same-site").status_code, 403)
+        self.assertEqual(self.client.get("/posts", HTTP_SEC_FETCH_SITE="same-site").status_code, 200)
 
     def test_login_throttle(self):
         for _ in range(10):

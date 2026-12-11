@@ -1,3 +1,4 @@
+from django.contrib.postgres.indexes import OpClass
 from django.contrib.auth.models import AbstractUser
 from django.contrib.sessions.base_session import AbstractBaseSession
 from django.db import models
@@ -9,6 +10,9 @@ class User(AbstractUser):
     display_name = models.CharField(max_length=60, blank=True)
 
     class Meta:
+        indexes = [
+            models.Index(OpClass(Lower("username"), name="text_pattern_ops"), name="tthm_login_prefix_idx"),
+        ]
         constraints = [
             models.UniqueConstraint(Lower("username"), name="tthm_unique_login"),
             models.UniqueConstraint(Lower("email"), condition=~models.Q(email=""), name="tthm_unique_email"),

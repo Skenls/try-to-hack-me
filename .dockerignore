@@ -5,3 +5,7 @@
 .verification
 **/__pycache__
 staticfiles
+sdk/
+*.zip
+secure-review.md
+.DS_Store

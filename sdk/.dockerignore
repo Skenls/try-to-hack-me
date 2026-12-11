@@ -1,0 +1,8 @@
+*
+!Dockerfile
+!payload/
+!payload/**
+payload/**/.env*
+payload/**/*.key
+payload/**/*.pem
+payload/**/__pycache__/

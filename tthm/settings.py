@@ -6,7 +6,11 @@ from django.utils.csp import CSP
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 LOCAL = os.environ.get("TTHM_LOCAL") == "1"
-ADMIN_SITE = os.environ.get("TTHM_SITE") == "admin"
+SITE = os.environ.get("TTHM_SITE", "web")
+ADMIN_SITE = SITE == "admin"
+WORKER_SITE = SITE in {"migrate", "maintenance"}
+if SITE not in {"web", "admin", "migrate", "maintenance"}:
+    raise ImproperlyConfigured("Invalid TTHM_SITE.")
 DEBUG = False
 
 
@@ -24,12 +28,16 @@ if not LOCAL and len(SECRET_KEY) < 50:
 HOST = os.environ.get("TTHM_HOST", "127.0.0.1" if LOCAL else "")
 if not HOST or HOST.startswith(".") or "*" in HOST:
     raise ImproperlyConfigured("Set TTHM_HOST to a single hostname.")
+if LOCAL and HOST not in {"localhost", "127.0.0.1"}:
+    raise ImproperlyConfigured("Local mode requires a loopback host.")
 LOCAL_HOST_ALIASES = {"localhost", "127.0.0.1"} if LOCAL and HOST in {"localhost", "127.0.0.1"} else set()
 ALLOWED_HOSTS = [HOST, *sorted(LOCAL_HOST_ALIASES - {HOST})]
 ACCOUNT_DEFAULT_HTTP_PROTOCOL = "http" if LOCAL else "https"
 
 ROOT_URLCONF = "tthm.admin_urls" if ADMIN_SITE else "tthm.urls"
-if LOCAL:
+if WORKER_SITE:
+    ROOT_URLCONF = "tthm.worker_urls"
+elif LOCAL:
     ROOT_URLCONF = "tthm.local_urls"
 WSGI_APPLICATION = "tthm.wsgi.application"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
@@ -40,9 +48,6 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "tthm.apps.SiteConfig",
-    "allauth",
-    "allauth.account",
-    "allauth.headless",
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
@@ -53,11 +58,8 @@ MIDDLEWARE = [
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
-    "tthm.middleware.RequestThrottle",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
-    "allauth.account.middleware.AccountMiddleware",
-    "tthm.middleware.AccountAccess",
 ]
 TEMPLATES = [{
     "BACKEND": "django.template.backends.django.DjangoTemplates",
@@ -69,7 +71,21 @@ TEMPLATES = [{
     ]},
 }]
 AUTH_USER_MODEL = "tthm.User"
-AUTHENTICATION_BACKENDS = ["allauth.account.auth_backends.AuthenticationBackend"]
+AUTHENTICATION_BACKENDS = ["django.contrib.auth.backends.ModelBackend"]
+if SITE in {"web", "migrate"}:
+    INSTALLED_APPS += ["allauth", "allauth.account"]
+    MIDDLEWARE += ["allauth.account.middleware.AccountMiddleware"]
+if SITE == "web":
+    INSTALLED_APPS += ["allauth.headless"]
+    MIDDLEWARE += ["tthm.middleware.AccountAccess"]
+    AUTHENTICATION_BACKENDS = ["allauth.account.auth_backends.AuthenticationBackend"]
+CACHES = {"default": {
+    "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+    "LOCATION": "tthm_auth_cache",
+    "OPTIONS": {"MAX_ENTRIES": 100_000, "CULL_FREQUENCY": 10},
+}}
+if not WORKER_SITE:
+    MIDDLEWARE += ["tthm.middleware.RequestThrottle"]
 
 DATABASES = {"default": {
     "ENGINE": "django.db.backends.postgresql",
@@ -78,6 +94,8 @@ DATABASES = {"default": {
     "PORT": os.environ.get("TTHM_DB_PORT", "5432"),
     "USER": required("TTHM_DB_USER"),
     "PASSWORD": required("TTHM_DB_PASSWORD"),
+    "CONN_MAX_AGE": 0 if LOCAL or WORKER_SITE else 60,
+    "CONN_HEALTH_CHECKS": True,
     "OPTIONS": {
         "sslmode": os.environ.get("TTHM_DB_SSLMODE", "disable" if LOCAL else "verify-full"),
         "connect_timeout": 5,
@@ -132,13 +150,14 @@ AUTH_FROZEN = "1" in {os.environ.get("TTHM_FREEZE_SIGNUP"), os.environ.get("TTHM
 COMPROMISED_PASSWORD_FILE = os.environ.get("TTHM_COMPROMISED_PASSWORD_FILE", "")
 ACCOUNT_LOGIN_METHODS = {"username"}
 ACCOUNT_SIGNUP_FIELDS = ["username*", "password1*", "password2*"]
-ACCOUNT_ADAPTER = "tthm.accounts.AccountAdapter"
-ACCOUNT_USERNAME_VALIDATORS = "tthm.accounts.username_validators"
+if SITE == "web":
+    ACCOUNT_ADAPTER = "tthm.accounts.AccountAdapter"
+    ACCOUNT_USERNAME_VALIDATORS = "tthm.accounts.username_validators"
+    HEADLESS_ADAPTER = "tthm.accounts.HeadlessAdapter"
 ACCOUNT_PRESERVE_USERNAME_CASING = False
 ACCOUNT_USER_MODEL_EMAIL_FIELD = None
 ACCOUNT_EMAIL_VERIFICATION = "none"
 ACCOUNT_EMAIL_NOTIFICATIONS = False
-HEADLESS_ADAPTER = "tthm.accounts.HeadlessAdapter"
 ACCOUNT_PREVENT_ENUMERATION = True
 ACCOUNT_LOGOUT_ON_PASSWORD_CHANGE = True
 ACCOUNT_SESSION_REMEMBER = False
@@ -166,7 +185,9 @@ if ADMIN_SITE:
         if len(GATEWAY_SECRET) < 48:
             raise ImproperlyConfigured("Set a high-entropy TTHM_GATEWAY_SECRET.")
 
-CSRF_FAILURE_VIEW = "tthm.views.csrf_failure"
+CSRF_FAILURE_VIEW = "tthm.middleware.csrf_failure"
+if SITE != "web":
+    AUTH_PASSWORD_VALIDATORS = []
 
 if ADMIN_SITE and not LOCAL:
     MIDDLEWARE = [entry for entry in MIDDLEWARE if entry not in {
