@@ -1,0 +1,39 @@
+{% load static %}
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{% block title %}Try to hack me{% endblock %}</title>
+  <link rel="icon" type="image/png" href="{% static 'tthm/icon.png' %}">
+  <link rel="stylesheet" href="{% static 'tthm/site.css' %}">
+</head>
+<body>
+  {% block navigation %}
+  <nav class="nav" aria-label="Разделы">
+    <a class="brand" href="{% url 'home' %}">TTHM_</a>
+    <div class="links">
+      <a href="{% url 'home' %}"{% if section == "home" %} aria-current="page"{% endif %}>Главная</a>
+      <a href="{% url 'posts' %}"{% if section == "posts" %} aria-current="page"{% endif %}>Посты</a>
+      <a href="{% url 'rules' %}"{% if section == "rules" %} aria-current="page"{% endif %}>Правила</a>
+      <a href="{% url 'ranking' %}"{% if section == "ranking" %} aria-current="page"{% endif %}>Рейтинг</a>
+      <a href="{% url 'about' %}"{% if section == "about" %} aria-current="page"{% endif %}>О проекте</a>
+      {% if user.is_authenticated %}
+        <a href="{% url 'account' %}">Кабинет</a>
+      {% else %}
+        <a href="{% url 'account_login' %}">Войти</a>
+      {% endif %}
+    </div>
+  </nav>
+  {% endblock %}
+  <main>
+    {% if messages %}
+      <div class="notices" role="status">
+        {% for message in messages %}<p>{{ message }}</p>{% endfor %}
+      </div>
+    {% endif %}
+    {% block main %}{% endblock %}
+  </main>
+  <footer>TTHM_ · учебный стенд</footer>
+</body>
+</html>

@@ -1,0 +1,45 @@
+{
+	servers {
+		max_header_size 16KB
+		timeouts {
+			read_header 5s
+			read_body 10s
+			write 25s
+			idle 30s
+		}
+	}
+}
+
+{$TTHM_ADMIN_HOST} {
+	bind {$TTHM_PRIVATE_IP}
+	tls internal
+
+	route {
+		request_header -X-TTHM-Operator
+		request_header -X_TTHM_Operator
+		request_header -X-Verified-Subject
+		request_header -X_Verified_Subject
+
+		forward_auth {$TTHM_AUTH_UPSTREAM} {
+			uri /verify
+			copy_headers X-Verified-Subject>X-TTHM-Operator
+		}
+
+		handle_path /static/* {
+			root * /srv/tthm/static
+			header X-Content-Type-Options nosniff
+			file_server
+		}
+
+		handle {
+			request_body {
+				max_size 16KiB
+			}
+			reverse_proxy {$TTHM_ADMIN_UPSTREAM} {
+				header_up -X_TTHM_Gateway
+				header_up X-TTHM-Gateway {$TTHM_GATEWAY_SECRET}
+				header_up X-TTHM-Client-IP {client_ip}
+			}
+		}
+	}
+}

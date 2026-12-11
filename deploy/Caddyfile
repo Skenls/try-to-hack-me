@@ -1,0 +1,32 @@
+{
+	servers {
+		max_header_size 16KB
+		timeouts {
+			read_header 5s
+			read_body 10s
+			write 25s
+			idle 30s
+		}
+	}
+}
+
+{$TTHM_PUBLIC_HOST} {
+	handle_path /static/* {
+		root * /srv/tthm/static
+		header X-Content-Type-Options nosniff
+		file_server
+	}
+
+	handle {
+		request_body {
+			max_size 16KiB
+		}
+		reverse_proxy {$TTHM_PUBLIC_UPSTREAM} {
+			header_up X-TTHM-Client-IP {client_ip}
+			header_up -X-TTHM-Operator
+			header_up -X-TTHM-Gateway
+			header_up -X_TTHM_Operator
+			header_up -X_TTHM_Gateway
+		}
+	}
+}

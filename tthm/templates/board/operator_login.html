@@ -1,0 +1,13 @@
+{% extends "board/operator_base.html" %}
+{% block main %}
+<section class="wrap auth-page">
+  <h2>Вход оператора</h2>
+  <div class="auth">
+    <form class="stack" action="{% url 'operator_login' %}" method="post">
+      {% csrf_token %}
+      {{ form.as_p }}
+      <button>Войти</button>
+    </form>
+  </div>
+</section>
+{% endblock %}

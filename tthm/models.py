@@ -1,0 +1,42 @@
+from django.contrib.auth.models import AbstractUser
+from django.db import models
+from django.db.models.functions import Lower
+
+
+class User(AbstractUser):
+    email = models.EmailField()
+    display_name = models.CharField(max_length=60, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(Lower("username"), name="tthm_unique_login"),
+            models.UniqueConstraint(Lower("email"), name="tthm_unique_email"),
+        ]
+
+
+class Moderation(models.Model):
+    account = models.OneToOneField(User, primary_key=True, on_delete=models.CASCADE)
+    blocked = models.BooleanField(default=False)
+    generation = models.PositiveBigIntegerField(default=0)
+
+
+class Post(models.Model):
+    author = models.ForeignKey(User, on_delete=models.PROTECT)
+    text = models.CharField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-pk"]
+
+
+class AuditEvent(models.Model):
+    operator = models.CharField(max_length=200)
+    action = models.CharField(max_length=32)
+    target = models.PositiveBigIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class RateWindow(models.Model):
+    bucket = models.CharField(max_length=64, primary_key=True)
+    expires_at = models.DateTimeField(db_index=True)
+    hits = models.PositiveIntegerField()

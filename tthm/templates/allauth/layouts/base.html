@@ -1,0 +1,9 @@
+{% extends "board/base.html" %}
+{% block title %}{% block head_title %}{% endblock %} · TTHM_{% endblock %}
+{% block main %}
+  <section class="wrap auth-page">
+    <div class="auth">
+      {% block content %}{% endblock %}
+    </div>
+  </section>
+{% endblock %}

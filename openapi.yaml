@@ -1,0 +1,100 @@
+openapi: 3.1.0
+info:
+  title: TTHM profile API
+  version: 1.0.0
+  description: Browser-only API. Authentication flows use django-allauth Headless.
+paths:
+  /api/v1/csrf:
+    get:
+      operationId: getCsrfToken
+      responses:
+        '200':
+          description: CSRF token for the current browser
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [csrf_token]
+                properties:
+                  csrf_token:
+                    type: string
+  /api/v1/me:
+    get:
+      operationId: getProfile
+      security: [{session: []}]
+      responses:
+        '200':
+          $ref: '#/components/responses/Profile'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+    patch:
+      operationId: updateProfile
+      security: [{session: []}]
+      parameters:
+        - in: header
+          name: X-CSRFToken
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [display_name]
+              properties:
+                display_name:
+                  type: string
+                  maxLength: 60
+      responses:
+        '200':
+          $ref: '#/components/responses/Profile'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-tthm_session
+      description: Server-side session identifier. Local Compose uses local_tthm_session.
+  responses:
+    Profile:
+      description: Current user's profile
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [username, email, display_name]
+            properties:
+              username:
+                type: string
+              email:
+                type: string
+                format: email
+              display_name:
+                type: string
+    Error:
+      description: Request rejected
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error:
+                type: string

@@ -1,0 +1,7 @@
+.git
+.venv
+.env*
+.local-mail
+.verification
+**/__pycache__
+staticfiles

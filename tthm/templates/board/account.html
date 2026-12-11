@@ -1,0 +1,22 @@
+{% extends "board/base.html" %}
+{% block title %}Кабинет · TTHM_{% endblock %}
+{% block main %}
+<section class="wrap auth-page">
+  <h2>Кабинет</h2>
+  <div class="auth">
+    <dl class="contacts">
+      <div><dt>Имя пользователя</dt><dd>{{ user.username }}</dd></div>
+      <div><dt>Подтверждённая почта</dt><dd>{{ user.email }}</dd></div>
+    </dl>
+    <form class="stack" method="post">
+      {% csrf_token %}
+      {{ form.as_p }}
+      <button>Сохранить профиль</button>
+    </form>
+  </div>
+  <div class="session">
+    <a href="{% url 'account_change_password' %}">Сменить пароль</a>
+    <form method="post" action="{% url 'account_logout' %}">{% csrf_token %}<button>Выйти</button></form>
+  </div>
+</section>
+{% endblock %}

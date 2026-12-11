@@ -1,0 +1,28 @@
+{% extends "board/base.html" %}
+{% block title %}Посты · TTHM_{% endblock %}
+{% block main %}
+<section class="wrap">
+  <h2>Посты</h2>
+  <p class="lead">Обсуждайте находки на учебном стенде. Пишите без чужих личных данных и спойлеров.</p>
+  {% if can_publish %}
+    <form method="post" class="compose">
+      {% csrf_token %}
+      {{ form.as_p }}
+      <div class="row"><span class="count">До 500 символов</span><button>Опубликовать</button></div>
+    </form>
+  {% else %}
+    <div class="auth"><a href="{% url 'account_login' %}">Войдите</a> или <a href="{% url 'account_signup' %}">зарегистрируйтесь</a>, чтобы написать пост.</div>
+  {% endif %}
+  <div class="feed">
+    {% for post in posts %}
+      <article class="post">
+        <header><span class="author">{{ post.author.username }}</span><time datetime="{{ post.created_at|date:'c' }}">{{ post.created_at|date:'d.m.Y H:i' }} UTC</time></header>
+        <p>{{ post.text }}</p>
+      </article>
+    {% empty %}
+      <div class="empty">Пока нет постов.</div>
+    {% endfor %}
+  </div>
+  {% if next_cursor %}<p><a href="?before={{ next_cursor }}">Более ранние посты →</a></p>{% endif %}
+</section>
+{% endblock %}

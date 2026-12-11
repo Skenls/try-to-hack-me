@@ -1,0 +1,26 @@
+{% extends "board/base.html" %}
+{% block main %}
+<section class="page">
+    <div class="wrap">
+      <h2>Рейтинг</h2>
+      <p class="lead">Десять лучших за сезон. Данные вымышленные, как и сами участники.</p>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>#</th><th>Ник</th><th class="num">Очки</th><th>Последний флаг</th><th class="num">Находок</th></tr></thead>
+          <tbody>
+            <tr><td>1</td><td>n0_sl33p</td><td class="num">4 200</td><td>TTHM{cookie_jar}</td><td class="num">17</td></tr>
+            <tr><td>2</td><td>rootless</td><td class="num">3 850</td><td>TTHM{id_or_not}</td><td class="num">14</td></tr>
+            <tr><td>3</td><td>b1tflip</td><td class="num">3 400</td><td>TTHM{ssrf_tea}</td><td class="num">12</td></tr>
+            <tr><td>4</td><td>ghost_0x1</td><td class="num">2 975</td><td>TTHM{open_door}</td><td class="num">11</td></tr>
+            <tr><td>5</td><td>kernel_panic</td><td class="num">2 600</td><td>TTHM{null_ptr}</td><td class="num">9</td></tr>
+            <tr><td>6</td><td>sudo_make_me</td><td class="num">2 150</td><td>TTHM{sandwich}</td><td class="num">8</td></tr>
+            <tr><td>7</td><td>packet_loss</td><td class="num">1 900</td><td>TTHM{ttl_zero}</td><td class="num">8</td></tr>
+            <tr><td>8</td><td>xor_cat</td><td class="num">1 450</td><td>TTHM{k3y_k3y}</td><td class="num">6</td></tr>
+            <tr><td>9</td><td>lowercase_l</td><td class="num">1 100</td><td>TTHM{1ndex}</td><td class="num">5</td></tr>
+            <tr><td>10</td><td>tab_complete</td><td class="num">800</td><td>TTHM{hidden_dir}</td><td class="num">4</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+{% endblock %}
