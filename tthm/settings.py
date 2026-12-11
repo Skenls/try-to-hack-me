@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from secrets import token_urlsafe
 
 from django.core.exceptions import ImproperlyConfigured
 from django.utils.csp import CSP
@@ -21,9 +22,13 @@ def required(name):
     return value
 
 
-SECRET_KEY = required("TTHM_SECRET_KEY")
-if not LOCAL and len(SECRET_KEY) < 50:
-    raise ImproperlyConfigured("Set a high-entropy TTHM_SECRET_KEY (50+ characters).")
+if SITE == "maintenance":
+    # The expiry job needs no persistent signing key or session access.
+    SECRET_KEY = token_urlsafe(48)
+else:
+    SECRET_KEY = required("TTHM_SECRET_KEY")
+    if not LOCAL and len(SECRET_KEY) < 50:
+        raise ImproperlyConfigured("Set a high-entropy TTHM_SECRET_KEY (50+ characters).")
 
 HOST = os.environ.get("TTHM_HOST", "127.0.0.1" if LOCAL else "")
 if not HOST or HOST.startswith(".") or "*" in HOST:

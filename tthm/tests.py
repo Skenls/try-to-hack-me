@@ -1,22 +1,23 @@
 import hashlib
 import json
 import secrets
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import time
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.management import CommandError, call_command
-from django.test import Client, RequestFactory, TestCase, override_settings
+from django.test import Client, RequestFactory, TestCase, TransactionTestCase, override_settings
 
 from .accounts import AccountAdapter, CompromisedPassword
 from .middleware import RequestThrottle, client_bucket
 from .models import AuditEvent, Moderation, OperatorSession, Post, User
 from .operator import operator_subject
 from .operator_sessions import SessionStore
+from .wsgi import application
 
 PASSWORD = "Test fixture phrase 619!"
 NEW_PASSWORD = "Another fixture phrase 815!"
@@ -313,3 +314,32 @@ class SiteTests(TestCase):
             with self.subTest(path=path):
                 self.assertEqual(self.client.post(path).status_code, 503)
         self.assertEqual(self.client.get("/login").status_code, 200)
+
+
+class WsgiTests(TransactionTestCase):
+    def test_chunked_wsgi_body_is_limited_and_valid_payload_is_preserved(self):
+        account = User.objects.create_user(username="participant", password=PASSWORD)
+        self.client.force_login(account)
+        token = secrets.token_hex(16)
+        self.client.cookies[settings.CSRF_COOKIE_NAME] = token
+        cookies = self.client.cookies.output(header="", sep=";").strip()
+        payload = b'{"display_name":"chunked"}'
+        limit = settings.DATA_UPLOAD_MAX_MEMORY_SIZE
+        for size, status, expected in (
+            (limit, 200, {"username": "participant", "display_name": "chunked"}),
+            (limit + 1, 413, {"error": "too_large"}),
+        ):
+            with self.subTest(size=size):
+                environ = RequestFactory().patch(
+                    "/api/v1/me", CONTENT_TYPE="application/json", HTTP_COOKIE=cookies,
+                    HTTP_X_CSRFTOKEN=token, HTTP_TRANSFER_ENCODING="chunked",
+                ).environ
+                environ["wsgi.input"] = BytesIO(payload.ljust(size))
+                environ["wsgi.input_terminated"] = True
+                start_response = Mock()
+                response = application(environ, start_response)
+                try:
+                    self.assertEqual(int(start_response.call_args.args[0].split()[0]), status)
+                    self.assertEqual(json.loads(b"".join(response)), expected)
+                finally:
+                    response.close()

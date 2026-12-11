@@ -15,6 +15,11 @@ docker run --rm --network none --read-only \
     -e TTHM_DB_USER=unused -e TTHM_DB_PASSWORD=fixture-only -e TTHM_OPERATORS=fixture \
     -v "$(pwd)/deploy/verify-operator.py:/app/verify-operator.py:ro" \
     "$(service_image admin)" python verify-operator.py
+docker run --rm --network none --read-only \
+    -e TTHM_LOCAL=0 -e TTHM_HOST=maintenance.example.test \
+    -e TTHM_DB_USER=unused -e TTHM_DB_PASSWORD=fixture-only \
+    "$(service_image maintenance)" python manage.py check
+sh deploy/verify-caddy.sh
 uv audit --locked --no-dev --python-version 3.15 --python-platform linux
 docker compose --env-file /dev/null -f deploy/sdk.compose.yaml build
 

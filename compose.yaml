@@ -96,7 +96,6 @@ services:
     restart: unless-stopped
     environment:
       <<: *runtime
-      TTHM_SECRET_KEY: unused-local-maintenance
       TTHM_DB_USER: tthm_maintenance
       TTHM_DB_PASSWORD: ${TTHM_LOCAL_MAINTENANCE_DB_PASSWORD:?run deploy/local-env.py --add-db-roles}
     command: ["sh", "-ec", "while true; do python manage.py purge_expired; sleep 60; done"]

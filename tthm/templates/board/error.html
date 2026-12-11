@@ -1,3 +1,16 @@
-{% extends "board/base.html" %}
-{% block navigation %}<div class="nav"><span class="brand">TTHM_</span></div>{% endblock %}
-{% block main %}<section class="wrap"><h2>Запрос отклонён</h2><p>{{ message }}</p></section>{% endblock %}
+{% load static %}
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Запрос отклонён · TTHM_</title>
+  <link rel="icon" type="image/png" href="{% static 'tthm/icon.png' %}">
+  <link rel="stylesheet" href="{% static 'tthm/site.css' %}">
+</head>
+<body>
+  <div class="nav"><span class="brand">TTHM_</span></div>
+  <main><section class="wrap"><h2>Запрос отклонён</h2><p>{{ message }}</p></section></main>
+  <footer>TTHM_ · учебный стенд</footer>
+</body>
+</html>

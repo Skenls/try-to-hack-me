@@ -1,6 +1,7 @@
 {
 	servers {
 		max_header_size 16KB
+		# An empty static list trusts no forwarding proxies.
 		trusted_proxies static {$TTHM_TRUSTED_PROXY_CIDRS}
 		trusted_proxies_strict
 		client_ip_headers X-Forwarded-For
@@ -29,6 +30,7 @@
 			copy_headers X-Verified-Subject>X-TTHM-Operator
 			transport http {
 				tls
+				tls_trust_pool file {$TTHM_AUTH_UPSTREAM_CA:/etc/ssl/certs/ca-certificates.crt}
 			}
 		}
 
@@ -48,6 +50,7 @@
 				max_size 16KiB
 			}
 			reverse_proxy {$TTHM_ADMIN_UPSTREAM} {
+				request_buffers 16385
 				header_up X-TTHM-Gateway {$TTHM_GATEWAY_SECRET}
 				header_up X-TTHM-Client-IP {client_ip}
 				header_up X-Forwarded-Proto https
