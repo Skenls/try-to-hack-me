@@ -16,11 +16,12 @@ docker run --rm --network none --read-only \
     -v "$(pwd)/deploy/verify-operator.py:/app/verify-operator.py:ro" \
     "$(service_image admin)" python verify-operator.py
 uv audit --locked --no-dev --python-version 3.15 --python-platform linux
+docker compose --env-file /dev/null -f deploy/sdk.compose.yaml build
 
 mkdir -p .verification/trivy-cache
 scan_file=$(mktemp .verification/image.XXXXXXXX)
 trap 'rm -f -- "$scan_file"' EXIT HUP INT TERM
-for target in "$image" "$(service_image admin)" "$(service_image migrate)" "$(service_image maintenance)" "$database_image"; do
+for target in "$image" "$(service_image admin)" "$(service_image migrate)" "$(service_image maintenance)" "$database_image" tthm-sdk:isolated; do
     docker image save -o "$scan_file" "$target"
     docker run --rm \
         -v "$(pwd)/$scan_file:/scan/image.tar:ro" \
