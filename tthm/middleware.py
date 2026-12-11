@@ -27,6 +27,13 @@ HEADLESS_ROUTES = {
     "account/password/change": {"POST"},
 }
 SIGNUP_PATHS = {"/register", HEADLESS_PREFIX + "auth/signup"}
+LOGIN_FIELDS = {"/login": "login", HEADLESS_PREFIX + "auth/login": "username"}
+
+
+def client_ip(request):
+    raw_ip = (request.META.get("REMOTE_ADDR", "") if settings.LOCAL
+              else request.headers.get("X-TTHM-Client-IP", ""))
+    return str(ip_address(raw_ip))
 
 
 def error(request, code, message, status):
@@ -41,6 +48,8 @@ class ResponsePolicy:
 
     def __call__(self, request):
         response = self.get_response(request)
+        if settings.LOCAL:
+            response["Server"] = "TTHM"
         response["Cross-Origin-Resource-Policy"] = "same-origin"
         response["Cross-Origin-Opener-Policy"] = "same-origin"
         if not request.path.startswith("/static/"):
@@ -123,7 +132,7 @@ class RequestLimits:
             return None
         try:
             fields = (json.loads(request.body or b"{}")
-                      if request.content_type == "application/json" else request.POST)
+                      if request.path.startswith(HEADLESS_PREFIX) else request.POST)
         except (ValueError, RecursionError, RequestDataTooBig):
             return None
         name = fields.get("username") if hasattr(fields, "get") else None
@@ -143,37 +152,38 @@ class RequestThrottle:
     def process_view(self, request, view, args, kwargs):
         if request.method in {"GET", "HEAD"}:
             return None
-        raw_ip = request.META.get("REMOTE_ADDR", "")
-        if not settings.LOCAL:
-            raw_ip = request.META.get("HTTP_X_TTHM_CLIENT_IP", "")
         try:
-            ip = str(ip_address(raw_ip))
+            ip = client_ip(request)
         except ValueError:
             return error(request, "invalid_peer", "Некорректный запрос.", 400)
 
         path = request.path
         if path in SIGNUP_PATHS:
-            scope, ip_cap, account_cap = "signup", 10, 4
-        elif path in {"/login", HEADLESS_PREFIX + "auth/login", "/admin/login"}:
-            scope, ip_cap, account_cap = "login", 30, 10
+            scope, ip_cap, account_cap, field = "signup", 10, 4, "username"
+        elif path in LOGIN_FIELDS or path == "/admin/login":
+            scope, ip_cap, account_cap, field = "login", 30, 10, LOGIN_FIELDS.get(path)
         else:
-            scope, ip_cap, account_cap = "write", 60, 0
+            scope, ip_cap, account_cap, field = "write", 60, 0, None
         if not limit(scope + ":ip", ip, ip_cap, 60):
             return limited_response(request)
-        if not account_cap:
+        if field is None:
             return None
 
         try:
             fields = (json.loads(request.body or b"{}")
-                      if request.content_type == "application/json" else request.POST)
+                      if path.startswith(HEADLESS_PREFIX) else request.POST)
         except (ValueError, RecursionError, RequestDataTooBig):
             return error(request, "invalid_request", "Некорректный запрос.", 400)
         if not hasattr(fields, "get"):
             return error(request, "invalid_request", "Некорректный запрос.", 400)
 
-        key = fields.get("username") or fields.get("login")
-        if isinstance(key, str) and not limit(scope + ":identity", key.strip().lower()[:254], account_cap, 60):
-            return limited_response(request)
+        identity = fields.get(field)
+        if isinstance(identity, str) and identity.strip():
+            key = identity.strip().lower()[:254]
+            if scope == "login":
+                key = f"{ip}|{key}"
+            if not limit(scope + ":identity", key, account_cap, 60):
+                return limited_response(request)
         return None
 
 

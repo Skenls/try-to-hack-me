@@ -11,6 +11,7 @@
 }
 
 {$TTHM_ADMIN_HOST} {
+	header -Server
 	bind {$TTHM_PRIVATE_IP}
 	tls internal
 

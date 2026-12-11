@@ -29,6 +29,8 @@ ALLOWED_HOSTS = [HOST, *sorted(LOCAL_HOST_ALIASES - {HOST})]
 ACCOUNT_DEFAULT_HTTP_PROTOCOL = "http" if LOCAL else "https"
 
 ROOT_URLCONF = "tthm.admin_urls" if ADMIN_SITE else "tthm.urls"
+if LOCAL:
+    ROOT_URLCONF = "tthm.local_urls"
 WSGI_APPLICATION = "tthm.wsgi.application"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 INSTALLED_APPS = [

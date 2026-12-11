@@ -1,7 +1,11 @@
+import json
 import secrets
+from unittest.mock import patch
 from django.conf import settings
-from django.test import Client, TestCase, override_settings
+from django.test import Client, RequestFactory, TestCase, override_settings
 
+from .accounts import AccountAdapter
+from .middleware import RequestThrottle
 from .models import AuditEvent, Moderation, Post, User
 
 PASSWORD = "Test fixture phrase 619!"
@@ -140,6 +144,34 @@ class SiteTests(TestCase):
     def test_local_alias_redirects_to_canonical_host(self):
         response = self.client.get("/register", HTTP_HOST="localhost:8000")
         self.assertRedirects(response, "http://127.0.0.1:8000/register", fetch_redirect_response=False)
+
+    def test_login_limiter_uses_the_field_expected_by_each_entry_point(self):
+        requests = RequestFactory()
+        throttle = RequestThrottle(lambda request: None)
+        form = requests.post("/login", {"login": "Form_User", "username": "unused"})
+        api = requests.post("/_allauth/browser/v1/auth/login",
+                            json.dumps({"username": "Api_User", "login": "unused"}),
+                            content_type="application/json")
+        for request, identity in ((form, "form_user"), (api, "api_user")):
+            with self.subTest(path=request.path), patch("tthm.middleware.limit", return_value=True) as limit:
+                self.assertIsNone(throttle.process_view(request, None, (), {}))
+                limit.assert_any_call("login:identity", f"127.0.0.1|{identity}", 10, 60)
+
+    def test_allauth_login_budget_distinguishes_client_ips(self):
+        requests = RequestFactory()
+        adapter = AccountAdapter()
+        form = requests.post("/login", REMOTE_ADDR="192.0.2.1")
+        other = requests.post("/login", REMOTE_ADDR="192.0.2.2")
+        first_key = adapter._get_login_attempts_cache_key(form, username="Form_User")
+        self.assertEqual(adapter._get_login_attempts_cache_key(form, username="form_user"), first_key)
+        self.assertNotEqual(adapter._get_login_attempts_cache_key(other, username="form_user"), first_key)
+
+    def test_local_static_headers_match_html_policy(self):
+        response = self.client.get("/static/tthm/icon.png")
+        self.assertTrue(b"".join(response.streaming_content))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(response.headers["Server"], "TTHM")
 
     def test_login_throttle(self):
         for _ in range(10):

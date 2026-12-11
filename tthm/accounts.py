@@ -6,7 +6,7 @@ from pathlib import Path
 from allauth.account.adapter import DefaultAccountAdapter
 from allauth.headless.adapter import DefaultHeadlessAdapter
 from django.conf import settings
-from django.core.exceptions import ImproperlyConfigured, ValidationError
+from django.core.exceptions import ImproperlyConfigured, PermissionDenied, ValidationError
 from django.core.validators import RegexValidator
 
 
@@ -47,12 +47,25 @@ class CompromisedPassword:
 
 
 class AccountAdapter(DefaultAccountAdapter):
+    def get_client_ip(self, request):
+        from .middleware import client_ip
+
+        try:
+            return client_ip(request)
+        except ValueError as exc:
+            raise PermissionDenied("Unable to determine client IP address") from exc
+
+    def _get_login_attempts_cache_key(self, request, **credentials):
+        # Keep allauth's failure threshold without an account-wide lockout.
+        return f"{self.get_client_ip(request)}|{super()._get_login_attempts_cache_key(request, **credentials)}"
+
     def pre_login(self, request, user, **kwargs):
         from .middleware import moderation_for
 
         if moderation_for(user.pk)[0]:
             return self.respond_user_inactive(request, user)
         return super().pre_login(request, user, **kwargs)
+
 
 class HeadlessAdapter(DefaultHeadlessAdapter):
     def serialize_user(self, user):

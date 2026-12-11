@@ -11,6 +11,7 @@
 }
 
 {$TTHM_PUBLIC_HOST} {
+	header -Server
 	handle_path /static/* {
 		root * /srv/tthm/static
 		header {

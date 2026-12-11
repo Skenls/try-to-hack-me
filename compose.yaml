@@ -51,7 +51,7 @@ services:
       TTHM_SECRET_KEY: ${TTHM_LOCAL_WEB_KEY:?run deploy/local-env.py}
       TTHM_DB_USER: tthm_web
       TTHM_DB_PASSWORD: ${TTHM_LOCAL_WEB_DB_PASSWORD:?run deploy/local-env.py --add-db-roles}
-    command: ["python", "manage.py", "runserver", "--insecure", "--noreload", "0.0.0.0:8000"]
+    command: ["python", "manage.py", "runserver", "--nostatic", "--noreload", "0.0.0.0:8000"]
     ports: ["127.0.0.1:8000:8000"]
     networks: [public, web_db]
     depends_on:
@@ -69,7 +69,7 @@ services:
       TTHM_SECRET_KEY: ${TTHM_LOCAL_ADMIN_KEY:?run deploy/local-env.py}
       TTHM_OPERATORS: local-operator
       TTHM_LOCAL_OPERATOR_PASSWORD_HASH: ${TTHM_LOCAL_OPERATOR_PASSWORD_HASH:-}
-    command: ["python", "manage.py", "runserver", "--insecure", "--noreload", "0.0.0.0:8000"]
+    command: ["python", "manage.py", "runserver", "--nostatic", "--noreload", "0.0.0.0:8000"]
     ports: ["127.0.0.1:8001:8000"]
     networks: [operator, operator_db]
     depends_on:
