@@ -3,8 +3,7 @@
 set -eu
 image=${TTHM_VERIFY_IMAGE:-tthm:local}
 database_image=$(docker compose config --images db)
-docker compose exec -T web python manage.py test
-docker compose exec -T web python manage.py makemigrations --check --dry-run
+docker compose run --rm --no-deps -T migrate sh -ec 'python manage.py test && python manage.py makemigrations --check --dry-run'
 uv audit --locked --no-dev --python-version 3.15 --python-platform linux
 
 mkdir -p .verification/trivy-cache

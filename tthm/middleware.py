@@ -51,6 +51,8 @@ class ResponsePolicy:
 
     def __call__(self, request):
         response = self.get_response(request)
+        response["Cross-Origin-Resource-Policy"] = "same-origin"
+        response["Cross-Origin-Opener-Policy"] = "same-origin"
         if not request.path.startswith("/static/"):
             add_never_cache_headers(response)
             response["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
@@ -87,6 +89,9 @@ class RequestLimits:
         self.get_response = get_response
 
     def __call__(self, request):
+        if request.headers.get("Sec-Fetch-Site") == "cross-site":
+            if request.method not in {"GET", "HEAD"} or request.path.startswith(("/api/", "/_allauth/")):
+                return error(request, "cross_site_request", "Запрос отклонён.", 403)
         if settings.AUTH_FROZEN and request.path.startswith(AUTH_FREEZE_PATHS):
             return error(request, "temporarily_unavailable", "Операция временно недоступна.", 503)
         length = request.META.get("CONTENT_LENGTH", "")

@@ -18,6 +18,7 @@ RUN apk add --no-cache 'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_cl
     && install -d -o app -g app /tmp/tthm-mail /app/staticfiles
 COPY --from=build /app/.venv ./.venv
 COPY manage.py ./
+COPY deploy/permissions.sql ./deploy/
 COPY tthm ./tthm
 USER app
 CMD ["gunicorn", "tthm.wsgi", "--bind", "0.0.0.0:8000", "--workers", "2", "--timeout", "20", "--forwarded-allow-ips", ""]

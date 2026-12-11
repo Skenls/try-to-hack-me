@@ -91,6 +91,20 @@ class SiteTests(TestCase):
         other.refresh_from_db()
         self.assertEqual(other.display_name, "")
 
+    def test_browser_documents_disallow_third_party_execution(self):
+        response = self.client.get("/")
+        for directive in ("script-src", "worker-src", "frame-src", "object-src", "frame-ancestors"):
+            self.assertIn(f"{directive} 'none'", response.headers["Content-Security-Policy"])
+        self.assertEqual(response.headers["Cross-Origin-Resource-Policy"], "same-origin")
+        self.assertEqual(response.headers["Cross-Origin-Opener-Policy"], "same-origin")
+
+    def test_cross_site_requests_cannot_read_api_or_mutate_state(self):
+        headers = {"HTTP_SEC_FETCH_SITE": "cross-site"}
+        self.assertEqual(self.client.get("/", **headers).status_code, 200)
+        for route in ("/api/v1/csrf", "/api/v1/me", "/_allauth/browser/v1/auth/session"):
+            self.assertEqual(self.client.get(route, **headers).status_code, 403)
+        self.assertEqual(self.client.post("/login", **headers).status_code, 403)
+
     def test_browser_api_requires_csrf_even_before_login(self):
         user = self.make_account()
         browser = Client(enforce_csrf_checks=True)

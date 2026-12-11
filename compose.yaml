@@ -5,12 +5,11 @@ x-app: &app
   build: .
   security_opt: [no-new-privileges:true]
   cap_drop: [ALL]
+  read_only: true
 
 x-runtime: &runtime
   TTHM_LOCAL: "1"
   TTHM_DB_HOST: db
-  TTHM_DB_USER: tthm_owner
-  TTHM_DB_PASSWORD: ${TTHM_LOCAL_DB_PASSWORD:?run deploy/local-env.py}
   TTHM_LOCAL_EMAIL_DIR: /tmp/tthm-mail
 
 services:
@@ -24,6 +23,7 @@ services:
       POSTGRES_USER: tthm_owner
       POSTGRES_PASSWORD: ${TTHM_LOCAL_DB_PASSWORD:?run deploy/local-env.py}
     volumes: [database:/var/lib/postgresql]
+    networks: [web_db, operator_db, owner_db]
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "tthm_owner", "-d", "tthm"]
       interval: 3s
@@ -35,7 +35,12 @@ services:
     environment:
       <<: *runtime
       TTHM_SECRET_KEY: ${TTHM_LOCAL_WEB_KEY:?run deploy/local-env.py}
-    command: ["python", "manage.py", "migrate", "--noinput"]
+      TTHM_DB_USER: tthm_owner
+      TTHM_DB_PASSWORD: ${TTHM_LOCAL_DB_PASSWORD:?run deploy/local-env.py}
+      TTHM_LOCAL_WEB_DB_PASSWORD: ${TTHM_LOCAL_WEB_DB_PASSWORD:?run deploy/local-env.py --add-db-roles}
+      TTHM_LOCAL_ADMIN_DB_PASSWORD: ${TTHM_LOCAL_ADMIN_DB_PASSWORD:?run deploy/local-env.py --add-db-roles}
+    command: ["sh", "-ec", "python manage.py migrate --noinput && python manage.py provision_local_db"]
+    networks: [owner_db]
     depends_on:
       db:
         condition: service_healthy
@@ -45,8 +50,11 @@ services:
     environment:
       <<: *runtime
       TTHM_SECRET_KEY: ${TTHM_LOCAL_WEB_KEY:?run deploy/local-env.py}
+      TTHM_DB_USER: tthm_web
+      TTHM_DB_PASSWORD: ${TTHM_LOCAL_WEB_DB_PASSWORD:?run deploy/local-env.py --add-db-roles}
     command: ["python", "manage.py", "runserver", "--insecure", "--noreload", "0.0.0.0:8000"]
     ports: ["127.0.0.1:8000:8000"]
+    networks: [public, web_db]
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -57,12 +65,15 @@ services:
     environment:
       <<: *runtime
       TTHM_SITE: admin
+      TTHM_DB_USER: tthm_operator
+      TTHM_DB_PASSWORD: ${TTHM_LOCAL_ADMIN_DB_PASSWORD:?run deploy/local-env.py --add-db-roles}
       TTHM_HOST: localhost
       TTHM_SECRET_KEY: ${TTHM_LOCAL_ADMIN_KEY:?run deploy/local-env.py}
       TTHM_OPERATORS: local-operator
       TTHM_LOCAL_OPERATOR_PASSWORD_HASH: ${TTHM_LOCAL_OPERATOR_PASSWORD_HASH:-}
     command: ["python", "manage.py", "runserver", "--insecure", "--noreload", "0.0.0.0:8000"]
     ports: ["127.0.0.1:8001:8000"]
+    networks: [operator, operator_db]
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -70,3 +81,13 @@ services:
 volumes:
   database:
   mail:
+
+networks:
+  public:
+  operator:
+  web_db:
+    internal: true
+  operator_db:
+    internal: true
+  owner_db:
+    internal: true

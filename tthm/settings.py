@@ -92,6 +92,9 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = 16384
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 32
 DATA_UPLOAD_MAX_NUMBER_FILES = 0
 
+if ADMIN_SITE and LOCAL:
+    SESSION_ENGINE = "tthm.operator_sessions"
+
 SESSION_COOKIE_NAME = ("local_" if LOCAL else "__Host-") + ("tthm_admin" if ADMIN_SITE else "tthm_session")
 CSRF_COOKIE_NAME = ("local_" if LOCAL else "__Host-") + ("tthm_admin_csrf" if ADMIN_SITE else "tthm_csrf")
 SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = not LOCAL
@@ -109,6 +112,10 @@ SECURE_REFERRER_POLICY = "no-referrer"
 X_FRAME_OPTIONS = "DENY"
 SECURE_CSP = {
     "default-src": [CSP.NONE],
+    "script-src": [CSP.NONE],
+    "worker-src": [CSP.NONE],
+    "frame-src": [CSP.NONE],
+    "object-src": [CSP.NONE],
     "style-src": [CSP.SELF],
     "font-src": [CSP.SELF],
     "img-src": [CSP.SELF],

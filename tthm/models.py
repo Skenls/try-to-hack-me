@@ -1,4 +1,5 @@
 from django.contrib.auth.models import AbstractUser
+from django.contrib.sessions.base_session import AbstractBaseSession
 from django.db import models
 from django.db.models.functions import Lower
 
@@ -40,3 +41,11 @@ class RateWindow(models.Model):
     bucket = models.CharField(max_length=64, primary_key=True)
     expires_at = models.DateTimeField(db_index=True)
     hits = models.PositiveIntegerField()
+
+
+class OperatorSession(AbstractBaseSession):
+    @classmethod
+    def get_session_store_class(cls):
+        from .operator_sessions import SessionStore
+
+        return SessionStore

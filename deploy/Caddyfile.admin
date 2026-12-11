@@ -27,7 +27,10 @@
 
 		handle_path /static/* {
 			root * /srv/tthm/static
-			header X-Content-Type-Options nosniff
+			header {
+				X-Content-Type-Options nosniff
+				Cross-Origin-Resource-Policy same-origin
+			}
 			file_server
 		}
 
