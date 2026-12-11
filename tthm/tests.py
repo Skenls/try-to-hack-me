@@ -1,10 +1,6 @@
-import re
-
 import secrets
-from allauth.account.models import EmailAddress
 from django.conf import settings
-from django.core import mail
-from django.test import Client, TestCase, TransactionTestCase, override_settings
+from django.test import Client, TestCase, override_settings
 
 from .models import AuditEvent, Moderation, Post, User
 
@@ -14,67 +10,70 @@ NEW_PASSWORD = "Another fixture phrase 815!"
 
 class SiteTests(TestCase):
     def make_account(self, username="participant"):
-        user = User.objects.create_user(username=username, email=f"{username}@example.test", password=PASSWORD)
-        EmailAddress.objects.create(user=user, email=user.email, primary=True, verified=True)
-        return user
+        return User.objects.create_user(username=username, password=PASSWORD)
 
     def csrf(self, client):
         token = secrets.token_hex(16)
         client.cookies[settings.CSRF_COOKIE_NAME] = token
         return {"HTTP_X_CSRFTOKEN": token}
 
-    def code(self):
-        for line in mail.outbox[-1].body.splitlines():
-            if re.fullmatch(r"[A-Z]{4}-[A-Z]{4}", line.strip()):
-                return line.strip()
-        self.fail("Email did not contain a verification code")
-
     def test_public_pages_and_navigation(self):
-        for path in ("/", "/posts", "/rules", "/ranking", "/about", "/login", "/register", "/login/recover"):
+        for path in ("/", "/posts", "/rules", "/ranking", "/about", "/login", "/register"):
             with self.subTest(path=path):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 200)
                 self.assertIn("default-src 'none'", response.headers["Content-Security-Policy"])
-        self.assertEqual(self.client.get("/admin/").status_code, 404)
+        self.assertRedirects(self.client.get("/admin"), "http://localhost:8001/admin/", fetch_redirect_response=False)
+        self.assertRedirects(self.client.get("/admin/"), "http://localhost:8001/admin/", fetch_redirect_response=False)
         self.assertEqual(self.client.get("/_allauth/app/v1/auth/session").status_code, 404)
         self.assertEqual(self.client.get("/_allauth/browser/v1/account/email").status_code, 404)
 
-    def test_signup_verify_login_and_logout(self):
-        response = self.client.post("/register", {
-            "username": "New_Account",
-            "email": "new-account@example.test",
-            "password1": PASSWORD,
-            "password2": PASSWORD,
-        })
-        self.assertRedirects(response, "/register/verify", fetch_redirect_response=False)
-        self.assertFalse(EmailAddress.objects.get(email="new-account@example.test").verified)
-        self.assertEqual(self.client.get("/api/v1/me").status_code, 401)
-
-        response = self.client.post("/register/verify", {"code": self.code()})
+    def test_signup_with_csrf_without_email_then_login_and_logout(self):
+        browser = Client(enforce_csrf_checks=True, REMOTE_ADDR="127.0.0.53")
+        for username in ("New_Account", "Next_Account"):
+            form = browser.get("/register")
+            self.assertNotContains(form, 'name="email"')
+            self.assertEqual(form.headers["Referrer-Policy"], "same-origin")
+            token = browser.cookies[settings.CSRF_COOKIE_NAME].value
+            response = browser.post("/register", {
+                "username": username,
+                "password1": PASSWORD,
+                "password2": PASSWORD,
+            }, HTTP_ORIGIN="http://testserver", HTTP_X_CSRFTOKEN=token)
+            self.assertRedirects(response, "/account", fetch_redirect_response=False)
+            self.assertEqual(browser.get("/api/v1/me").json(),
+                             {"username": username.lower(), "display_name": ""})
+            self.assertEqual(User.objects.get(username=username.lower()).email, "")
+            self.assertEqual(browser.get("/logout").status_code, 405)
+            token = browser.cookies[settings.CSRF_COOKIE_NAME].value
+            self.assertEqual(browser.post("/logout", HTTP_X_CSRFTOKEN=token).status_code, 302)
+        self.assertEqual(browser.get("/api/v1/me").status_code, 401)
+        token = browser.cookies[settings.CSRF_COOKIE_NAME].value
+        response = browser.post("/login", {"login": "new_account", "password": PASSWORD},
+                                HTTP_ORIGIN="http://testserver", HTTP_X_CSRFTOKEN=token)
         self.assertRedirects(response, "/account", fetch_redirect_response=False)
-        self.assertTrue(EmailAddress.objects.get(email="new-account@example.test").verified)
-        self.assertEqual(self.client.get("/api/v1/me").json()["username"], "new_account")
-        self.assertEqual(self.client.get("/logout").status_code, 405)
-        self.assertEqual(self.client.post("/logout").status_code, 302)
-        self.assertEqual(self.client.get("/api/v1/me").status_code, 401)
-        self.assertEqual(self.client.post("/login", {"login": "new_account", "password": PASSWORD}).status_code, 302)
-        self.assertEqual(self.client.get("/account").status_code, 200)
 
-    def test_recovery_revokes_other_session_and_replay_fails(self):
+    def test_browser_api_signup_without_email(self):
+        browser = Client(enforce_csrf_checks=True)
+        response = browser.post("/_allauth/browser/v1/auth/signup",
+                                {"username": "api_new", "password": PASSWORD},
+                                content_type="application/json", **self.csrf(browser))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(browser.get("/api/v1/me").json(),
+                         {"username": "api_new", "display_name": ""})
+
+    def test_signed_in_user_can_change_password(self):
         user = self.make_account()
         old = Client()
         old.force_login(user)
-        self.assertEqual(old.get("/api/v1/me").status_code, 200)
-        response = self.client.post("/login/recover", {"email": user.email})
-        self.assertRedirects(response, "/login/recover/verify", fetch_redirect_response=False)
-        code = self.code()
-        response = self.client.post("/login/recover/verify", {"code": code})
-        self.assertRedirects(response, "/login/recover/complete", fetch_redirect_response=False)
-        response = self.client.post("/login/recover/complete", {"password1": NEW_PASSWORD, "password2": NEW_PASSWORD})
-        self.assertRedirects(response, "/login/recover/done", fetch_redirect_response=False)
+        self.client.force_login(user)
+        response = self.client.post("/account/password", {
+            "oldpassword": PASSWORD, "password1": NEW_PASSWORD, "password2": NEW_PASSWORD,
+        })
+        self.assertEqual(response.status_code, 302)
         self.assertEqual(old.get("/api/v1/me").status_code, 401)
-        self.assertEqual(self.client.post("/login/recover/verify", {"code": code}).status_code, 302)
-        self.assertEqual(self.client.post("/login", {"login": user.username, "password": NEW_PASSWORD}).status_code, 302)
+        user.refresh_from_db()
+        self.assertTrue(user.check_password(NEW_PASSWORD))
 
     def test_profile_allowlist_and_csrf(self):
         user = self.make_account()
@@ -87,7 +86,7 @@ class SiteTests(TestCase):
         response = browser.patch("/api/v1/me", {"display_name": "Имя", "id": other.pk}, content_type="application/json", **headers)
         self.assertEqual(response.status_code, 400)
         response = browser.patch("/api/v1/me", {"display_name": "Имя"}, content_type="application/json", **headers)
-        self.assertEqual(response.json(), {"username": user.username, "email": user.email, "display_name": "Имя"})
+        self.assertEqual(response.json(), {"username": user.username, "display_name": "Имя"})
         other.refresh_from_db()
         self.assertEqual(other.display_name, "")
 
@@ -115,7 +114,7 @@ class SiteTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(browser.get("/api/v1/me").json()["username"], user.username)
 
-    def test_public_posts_require_verification_and_escape_content(self):
+    def test_public_posts_require_login_and_escape_content(self):
         self.assertEqual(self.client.post("/posts", {"text": "Guest post"}).status_code, 403)
         user = self.make_account()
         self.client.force_login(user)
@@ -124,11 +123,23 @@ class SiteTests(TestCase):
         self.assertContains(response, "&lt;script&gt;sample&lt;/script&gt;")
         self.assertNotContains(response, "<script>sample</script>")
 
-    def test_recovery_response_does_not_disclose_email(self):
-        user = self.make_account()
-        found = Client().post("/login/recover", {"email": user.email})
-        missing = Client().post("/login/recover", {"email": "nobody@example.test"})
-        self.assertEqual((found.status_code, found.url), (missing.status_code, missing.url))
+    def test_password_recovery_routes_are_closed(self):
+        self.assertNotContains(self.client.get("/login"), "/login/recover")
+        paths = ("/login/recover", "/register/verify",
+                 "/_allauth/browser/v1/auth/password/request", "/_allauth/browser/v1/auth/password/reset",
+                 "/_allauth/browser/v1/auth/email/verify")
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get(path).status_code, 404)
+                self.assertEqual(self.client.post(path).status_code, 404)
+
+    @override_settings(LOCAL=False, SECURE_SSL_REDIRECT=False)
+    def test_production_public_app_has_no_admin_entrypoint(self):
+        self.assertEqual(self.client.get("/admin/").status_code, 404)
+
+    def test_local_alias_redirects_to_canonical_host(self):
+        response = self.client.get("/register", HTTP_HOST="localhost:8000")
+        self.assertRedirects(response, "http://127.0.0.1:8000/register", fetch_redirect_response=False)
 
     def test_login_throttle(self):
         for _ in range(10):
@@ -165,38 +176,8 @@ class SiteTests(TestCase):
         self.assertEqual(AuditEvent.objects.count(), 3)
 
     @override_settings(AUTH_FROZEN=True)
-    def test_incident_switch_freezes_signup_and_recovery(self):
-        for path in ("/register", "/login/recover",
-                     "/_allauth/browser/v1/auth/signup", "/_allauth/browser/v1/auth/password/reset"):
+    def test_incident_switch_freezes_signup(self):
+        for path in ("/register", "/_allauth/browser/v1/auth/signup"):
             with self.subTest(path=path):
                 self.assertEqual(self.client.post(path).status_code, 503)
         self.assertEqual(self.client.get("/login").status_code, 200)
-
-
-class RecoveryConcurrencyTests(TransactionTestCase):
-    def test_one_recovery_session_cannot_set_two_passwords(self):
-        from concurrent.futures import ThreadPoolExecutor
-
-        from django.db import connections
-
-        user = User.objects.create_user(username="race-test", email="race@example.test", password=PASSWORD)
-        EmailAddress.objects.create(user=user, email=user.email, primary=True, verified=True)
-        client = Client()
-        client.post("/login/recover", {"email": user.email})
-        code = next(line.strip() for line in mail.outbox[-1].body.splitlines()
-                    if re.fullmatch(r"[A-Z]{4}-[A-Z]{4}", line.strip()))
-        client.post("/login/recover/verify", {"code": code})
-
-        def reset(password):
-            browser = Client()
-            browser.cookies = client.cookies.copy()
-            try:
-                response = browser.post("/login/recover/complete", {"password1": password, "password2": password})
-                return response.status_code, response.headers.get("Location")
-            finally:
-                connections.close_all()
-
-        with ThreadPoolExecutor(max_workers=2) as workers:
-            outcomes = list(workers.map(reset, [NEW_PASSWORD, "Different fixture phrase 902!"]))
-        self.assertEqual(outcomes.count((302, "/login/recover/done")), 1)
-        self.assertFalse(any(status >= 400 for status, _ in outcomes))

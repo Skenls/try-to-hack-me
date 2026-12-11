@@ -79,13 +79,10 @@ components:
         application/json:
           schema:
             type: object
-            required: [username, email, display_name]
+            required: [username, display_name]
             properties:
               username:
                 type: string
-              email:
-                type: string
-                format: email
               display_name:
                 type: string
     Error:

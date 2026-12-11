@@ -5,13 +5,13 @@ from django.db.models.functions import Lower
 
 
 class User(AbstractUser):
-    email = models.EmailField()
+    email = models.EmailField(blank=True)
     display_name = models.CharField(max_length=60, blank=True)
 
     class Meta:
         constraints = [
             models.UniqueConstraint(Lower("username"), name="tthm_unique_login"),
-            models.UniqueConstraint(Lower("email"), name="tthm_unique_email"),
+            models.UniqueConstraint(Lower("email"), condition=~models.Q(email=""), name="tthm_unique_email"),
         ]
 
 

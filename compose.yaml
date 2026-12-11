@@ -10,7 +10,6 @@ x-app: &app
 x-runtime: &runtime
   TTHM_LOCAL: "1"
   TTHM_DB_HOST: db
-  TTHM_LOCAL_EMAIL_DIR: /tmp/tthm-mail
 
 services:
   db:
@@ -58,7 +57,6 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-    volumes: [mail:/tmp/tthm-mail]
 
   admin:
     <<: *app
@@ -80,7 +78,6 @@ services:
 
 volumes:
   database:
-  mail:
 
 networks:
   public:

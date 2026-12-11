@@ -6,7 +6,6 @@
   <div class="auth">
     <dl class="contacts">
       <div><dt>Имя пользователя</dt><dd>{{ user.username }}</dd></div>
-      <div><dt>Подтверждённая почта</dt><dd>{{ user.email }}</dd></div>
     </dl>
     <form class="stack" method="post">
       {% csrf_token %}

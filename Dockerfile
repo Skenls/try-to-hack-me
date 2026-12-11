@@ -15,7 +15,7 @@ RUN apk add --no-cache 'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_cl
     && /usr/local/bin/python -m pip uninstall -y pip \
     && addgroup -S app \
     && adduser -S -G app -H app \
-    && install -d -o app -g app /tmp/tthm-mail /app/staticfiles
+    && install -d -o app -g app /app/staticfiles
 COPY --from=build /app/.venv ./.venv
 COPY manage.py ./
 COPY deploy/permissions.sql ./deploy/

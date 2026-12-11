@@ -9,7 +9,8 @@ from django.conf import settings
 from django.contrib.auth import logout
 from django.core.exceptions import RequestDataTooBig
 from django.db import connection, transaction
-from django.http import HttpResponse, JsonResponse
+from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
+from django.http.request import split_domain_port
 from django.utils.cache import add_never_cache_headers
 from django.utils.crypto import salted_hmac
 
@@ -23,20 +24,9 @@ HEADLESS_ROUTES = {
     "auth/login": {"POST"},
     "auth/reauthenticate": {"POST"},
     "auth/signup": {"POST"},
-    "auth/email/verify": {"POST", "GET"},
-    "auth/email/verify/resend": {"POST"},
-    "auth/password/request": {"POST"},
-    "auth/password/reset": {"POST", "GET"},
     "account/password/change": {"POST"},
 }
-AUTH_FREEZE_PATHS = (
-    "/register", "/login/recover",
-    f"{HEADLESS_PREFIX}auth/signup",
-    f"{HEADLESS_PREFIX}auth/password",
-    f"{HEADLESS_PREFIX}auth/email/verify",
-)
 SIGNUP_PATHS = {"/register", HEADLESS_PREFIX + "auth/signup"}
-CODE_PATHS = ("/login/recover", "/register/verify", f"{HEADLESS_PREFIX}auth/password", f"{HEADLESS_PREFIX}auth/email")
 
 
 def error(request, code, message, status):
@@ -89,10 +79,17 @@ class RequestLimits:
         self.get_response = get_response
 
     def __call__(self, request):
+        if settings.LOCAL_HOST_ALIASES:
+            host, port = split_domain_port(request.get_host())
+            if host in settings.LOCAL_HOST_ALIASES and host != settings.HOST:
+                if request.method not in {"GET", "HEAD"}:
+                    return error(request, "wrong_local_host", "Откройте форму по основному локальному адресу.", 400)
+                authority = f"{settings.HOST}:{port}" if port else settings.HOST
+                return HttpResponseRedirect(f"{request.scheme}://{authority}{request.get_full_path()}")
         if request.headers.get("Sec-Fetch-Site") == "cross-site":
             if request.method not in {"GET", "HEAD"} or request.path.startswith(("/api/", "/_allauth/")):
                 return error(request, "cross_site_request", "Запрос отклонён.", 403)
-        if settings.AUTH_FROZEN and request.path.startswith(AUTH_FREEZE_PATHS):
+        if settings.AUTH_FROZEN and request.path in SIGNUP_PATHS:
             return error(request, "temporarily_unavailable", "Операция временно недоступна.", 503)
         length = request.META.get("CONTENT_LENGTH", "")
         if length and (not length.isascii() or not length.isdecimal() or len(length) > 8):
@@ -111,44 +108,28 @@ class RequestLimits:
             if request.method in {"POST", "PATCH"} and request.content_type != "application/json":
                 return error(request, "unsupported_media_type", "Ожидается JSON.", 415)
 
-        # Serialize browser requests that may consume an email or recovery code.
-        # The outer transaction includes the session write during response handling.
-        keys = self.lock_keys(request)
-        if keys:
+        key = self.signup_lock_key(request)
+        if key is not None:
+            # Keep username validation and creation serialized for the same name.
             with transaction.atomic():
                 with connection.cursor() as cursor:
-                    for key in sorted(keys):
-                        cursor.execute("SELECT pg_advisory_xact_lock(%s)", [key])
+                    cursor.execute("SELECT pg_advisory_xact_lock(%s)", [key])
                 return self.get_response(request)
         return self.get_response(request)
 
-    def lock_keys(self, request):
-        if request.method != "POST":
-            return set()
-        if request.path.startswith(CODE_PATHS):
-            session = request.COOKIES.get(settings.SESSION_COOKIE_NAME)
-            return {self.lock_key("verification", session)} if session else set()
-
-        # Make the uniqueness check and creation see one registration at a time
-        # for each email and username. Database constraints remain the final guard.
-        if request.path not in SIGNUP_PATHS:
-            return set()
+    @staticmethod
+    def signup_lock_key(request):
+        if request.method != "POST" or request.path not in SIGNUP_PATHS:
+            return None
         try:
             fields = (json.loads(request.body or b"{}")
                       if request.content_type == "application/json" else request.POST)
         except (ValueError, RecursionError, RequestDataTooBig):
-            return set()
-        if not hasattr(fields, "get"):
-            return set()
-        return {
-            self.lock_key(name, value.strip().lower())
-            for name in ("email", "username")
-            if isinstance(value := fields.get(name), str) and 0 < len(value) <= 254
-        }
-
-    @staticmethod
-    def lock_key(scope, value):
-        digest = hashlib.sha256(f"{scope}:{value}".encode()).digest()
+            return None
+        name = fields.get("username") if hasattr(fields, "get") else None
+        if not isinstance(name, str) or not 0 < len(name) <= 150:
+            return None
+        digest = hashlib.sha256(f"username:{name.strip().lower()}".encode()).digest()
         return int.from_bytes(digest[:8], "big", signed=True)
 
 
@@ -175,9 +156,6 @@ class RequestThrottle:
             scope, ip_cap, account_cap = "signup", 10, 4
         elif path in {"/login", HEADLESS_PREFIX + "auth/login", "/admin/login"}:
             scope, ip_cap, account_cap = "login", 30, 10
-        elif path in {"/login/recover", HEADLESS_PREFIX + "auth/password/request",
-                      HEADLESS_PREFIX + "auth/email/verify/resend"}:
-            scope, ip_cap, account_cap = "mail", 12, 4
         else:
             scope, ip_cap, account_cap = "write", 60, 0
         if not limit(scope + ":ip", ip, ip_cap, 60):
@@ -193,9 +171,7 @@ class RequestThrottle:
         if not hasattr(fields, "get"):
             return error(request, "invalid_request", "Некорректный запрос.", 400)
 
-        if scope in {"signup", "mail"} and not limit("mail:global", "-", 60, 60):
-            return limited_response(request)
-        key = fields.get("email") if scope in {"signup", "mail"} else fields.get("username") or fields.get("login")
+        key = fields.get("username") or fields.get("login")
         if isinstance(key, str) and not limit(scope + ":identity", key.strip().lower()[:254], account_cap, 60):
             return limited_response(request)
         return None

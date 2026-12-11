@@ -24,7 +24,8 @@ if not LOCAL and len(SECRET_KEY) < 50:
 HOST = os.environ.get("TTHM_HOST", "127.0.0.1" if LOCAL else "")
 if not HOST or HOST.startswith(".") or "*" in HOST:
     raise ImproperlyConfigured("Set TTHM_HOST to a single hostname.")
-ALLOWED_HOSTS = [HOST]
+LOCAL_HOST_ALIASES = {"localhost", "127.0.0.1"} if LOCAL and HOST in {"localhost", "127.0.0.1"} else set()
+ALLOWED_HOSTS = [HOST, *sorted(LOCAL_HOST_ALIASES - {HOST})]
 ACCOUNT_DEFAULT_HTTP_PROTOCOL = "http" if LOCAL else "https"
 
 ROOT_URLCONF = "tthm.admin_urls" if ADMIN_SITE else "tthm.urls"
@@ -108,7 +109,7 @@ SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SECURE_HSTS_SECONDS = 0 if LOCAL else 31536000
 SECURE_HSTS_INCLUDE_SUBDOMAINS = not LOCAL and os.environ.get("TTHM_HSTS_SUBDOMAINS") == "1"
 SECURE_HSTS_PRELOAD = SECURE_HSTS_INCLUDE_SUBDOMAINS and os.environ.get("TTHM_HSTS_PRELOAD") == "1"
-SECURE_REFERRER_POLICY = "no-referrer"
+SECURE_REFERRER_POLICY = "same-origin"
 X_FRAME_OPTIONS = "DENY"
 SECURE_CSP = {
     "default-src": [CSP.NONE],
@@ -125,25 +126,20 @@ SECURE_CSP = {
     "base-uri": [CSP.NONE],
 }
 
-AUTH_FROZEN = os.environ.get("TTHM_FREEZE_ACCOUNT_RECOVERY") == "1"
+AUTH_FROZEN = "1" in {os.environ.get("TTHM_FREEZE_SIGNUP"), os.environ.get("TTHM_FREEZE_ACCOUNT_RECOVERY")}
 COMPROMISED_PASSWORD_FILE = os.environ.get("TTHM_COMPROMISED_PASSWORD_FILE", "")
 ACCOUNT_LOGIN_METHODS = {"username"}
-ACCOUNT_SIGNUP_FIELDS = ["username*", "email*", "password1*", "password2*"]
+ACCOUNT_SIGNUP_FIELDS = ["username*", "password1*", "password2*"]
 ACCOUNT_ADAPTER = "tthm.accounts.AccountAdapter"
 ACCOUNT_USERNAME_VALIDATORS = "tthm.accounts.username_validators"
 ACCOUNT_PRESERVE_USERNAME_CASING = False
-ACCOUNT_EMAIL_VERIFICATION = "mandatory"
-ACCOUNT_EMAIL_VERIFICATION_BY_CODE_ENABLED = True
-ACCOUNT_EMAIL_VERIFICATION_BY_CODE_TIMEOUT = 600
-ACCOUNT_EMAIL_VERIFICATION_BY_CODE_MAX_ATTEMPTS = 3
-ACCOUNT_PASSWORD_RESET_BY_CODE_ENABLED = True
-ACCOUNT_PASSWORD_RESET_BY_CODE_TIMEOUT = 600
-ACCOUNT_PASSWORD_RESET_BY_CODE_MAX_ATTEMPTS = 3
-ACCOUNT_UNIQUE_EMAIL = True
+ACCOUNT_USER_MODEL_EMAIL_FIELD = None
+ACCOUNT_EMAIL_VERIFICATION = "none"
+ACCOUNT_EMAIL_NOTIFICATIONS = False
+HEADLESS_ADAPTER = "tthm.accounts.HeadlessAdapter"
 ACCOUNT_PREVENT_ENUMERATION = True
 ACCOUNT_LOGOUT_ON_PASSWORD_CHANGE = True
 ACCOUNT_SESSION_REMEMBER = False
-ACCOUNT_LOGIN_ON_PASSWORD_RESET = False
 HEADLESS_CLIENTS = ("browser",)
 LOGIN_URL = "account_login"
 LOGIN_REDIRECT_URL = "/account"
@@ -158,25 +154,6 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
 ]
-
-if LOCAL:
-    MAILERS = {"default": {
-        "BACKEND": "django.core.mail.backends.filebased.EmailBackend",
-        "OPTIONS": {"file_path": os.environ.get("TTHM_LOCAL_EMAIL_DIR", "/tmp/tthm-mail")},
-    }}
-elif not ADMIN_SITE:
-    DEFAULT_FROM_EMAIL = required("TTHM_FROM_EMAIL")
-    MAILERS = {"default": {
-        "BACKEND": "django.core.mail.backends.smtp.EmailBackend",
-        "OPTIONS": {
-            "host": required("TTHM_SMTP_HOST"),
-            "username": required("TTHM_SMTP_USER"),
-            "password": required("TTHM_SMTP_PASSWORD"),
-            "port": int(os.environ.get("TTHM_SMTP_PORT", "587")),
-            "use_tls": True,
-            "timeout": 5,
-        },
-    }}
 
 GATEWAY_SECRET = ""
 OPERATOR_SUBJECTS = ()

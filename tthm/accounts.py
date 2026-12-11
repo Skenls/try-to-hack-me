@@ -4,6 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from allauth.account.adapter import DefaultAccountAdapter
+from allauth.headless.adapter import DefaultHeadlessAdapter
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.validators import RegexValidator
@@ -46,12 +47,15 @@ class CompromisedPassword:
 
 
 class AccountAdapter(DefaultAccountAdapter):
-    def clean_email(self, email):
-        return super().clean_email(email).lower()
-
     def pre_login(self, request, user, **kwargs):
         from .middleware import moderation_for
 
         if moderation_for(user.pk)[0]:
             return self.respond_user_inactive(request, user)
         return super().pre_login(request, user, **kwargs)
+
+class HeadlessAdapter(DefaultHeadlessAdapter):
+    def serialize_user(self, user):
+        data = super().serialize_user(user)
+        data.pop("email", None)
+        return data

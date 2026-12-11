@@ -1,10 +1,11 @@
 import json
 
-from allauth.account.decorators import verified_email_required
+from django.contrib.auth.decorators import login_required
 from django import forms
+from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import RequestDataTooBig
-from django.http import HttpResponseForbidden, JsonResponse
+from django.http import Http404, HttpResponseForbidden, JsonResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -23,6 +24,13 @@ class PostForm(forms.Form):
         max_length=500,
         widget=forms.Textarea(attrs={"rows": 4}),
     )
+
+
+@require_safe
+def local_admin(request):
+    if not settings.LOCAL:
+        raise Http404
+    return redirect("http://localhost:8001/admin/")
 
 
 @require_safe
@@ -59,14 +67,10 @@ def json_fields(request, allowed):
     return data, None
 
 
-def verified(user):
-    return user.emailaddress_set.filter(email__iexact=user.email, verified=True).exists()
-
-
 @require_http_methods(["GET", "HEAD", "POST"])
 def posts(request):
     user = request.user
-    can_publish = user.is_authenticated and verified(user)
+    can_publish = user.is_authenticated
     form = PostForm(request.POST if request.method == "POST" else None)
     if request.method == "POST":
         if not can_publish:
@@ -85,7 +89,7 @@ def posts(request):
 
 
 @require_http_methods(["GET", "HEAD", "POST"])
-@verified_email_required
+@login_required
 def account(request):
     user = request.user
     form = ProfileForm(request.POST if request.method == "POST" else None,
@@ -108,8 +112,6 @@ def me(request):
     user = request.user
     if not user.is_authenticated:
         return JsonResponse({"error": "authentication_required"}, status=401)
-    if not verified(user):
-        return JsonResponse({"error": "verification_required"}, status=403)
     if request.method == "PATCH":
         data, failure = json_fields(request, {"display_name"})
         if failure is not None:
@@ -119,7 +121,7 @@ def me(request):
             return JsonResponse({"error": "invalid_display_name"}, status=400)
         user.display_name = form.cleaned_data["display_name"]
         user.save(update_fields=["display_name"])
-    return JsonResponse({"username": user.username, "email": user.email, "display_name": user.display_name})
+    return JsonResponse({"username": user.username, "display_name": user.display_name})
 
 
 @require_POST
